@@ -68,7 +68,7 @@
 
 // --- Speaker buffer ---
 #define AUDIO_BLOCK_SIZE   2048
-#define SPK_QUEUE_LEN      16
+#define SPK_QUEUE_LEN      48    // ~96KB buffer — enough for a full sentence
 
 // --- Task config ---
 #define TASK_NET_STACK     8192
@@ -259,7 +259,8 @@ static void updateLEDs() {
       break;
 
     case STATE_IDLE:
-      ledsOff();
+      digitalWrite(LED_BLUE_PIN, LOW);
+      digitalWrite(LED_GREEN_PIN, HIGH);  // solid green = ready
       break;
 
     case STATE_LISTENING:
@@ -407,33 +408,61 @@ static void handleTextMessage(uint8_t* payload, size_t length) {
     return;
   }
 
+  // --- Informational messages ---
   if (strcmp(type, "status") == 0) {
     const char* text = doc["text"] | "";
     Serial.printf("[WS] Status: %s\n", text);
-    // Status messages are informational — state transitions are handled locally
   }
   else if (strcmp(type, "transcription") == 0) {
     const char* text = doc["text"] | "";
     Serial.printf("[WS] Transcription: %s\n", text);
   }
-  else if (strcmp(type, "response") == 0) {
-    const char* text = doc["text"] | "";
-    Serial.printf("[WS] Response: %s\n", text);
+  else if (strcmp(type, "token") == 0) {
+    // LLM token streaming — could display on LCD/TFT
+    const char* tok = doc["token"] | "";
+    Serial.print(tok);  // print tokens inline (no newline)
   }
+  else if (strcmp(type, "response") == 0) {
+    // Legacy: full response text (backward compat)
+    const char* text = doc["text"] | "";
+    Serial.printf("\n[WS] Response: %s\n", text);
+  }
+
+  // --- Audio lifecycle ---
+  else if (strcmp(type, "tts_start") == 0) {
+    // New sentence about to be spoken — transition to responding
+    const char* text = doc["text"] | "";
+    Serial.printf("\n[TTS] Speaking: %s\n", text);
+    if (currentState != STATE_RESPONDING) {
+      firstBinaryChunk = false;
+      setState(STATE_RESPONDING);
+    }
+  }
+  else if (strcmp(type, "tts_done") == 0) {
+    // Current sentence audio finished — more may follow
+    Serial.println("[TTS] Sentence done");
+  }
+
+  // --- Cycle control ---
   else if (strcmp(type, "done") == 0) {
-    Serial.println("[WS] Done signal received");
+    Serial.println("[WS] Done — cycle complete");
     if (currentState == STATE_PROCESSING || currentState == STATE_RESPONDING) {
       wsDoneReceived = true;
     }
   }
   else if (strcmp(type, "error") == 0) {
     const char* text = doc["text"] | "unknown";
-    Serial.printf("[WS] ERROR from server: %s\n", text);
+    Serial.printf("[WS] ERROR: %s\n", text);
     if (currentState == STATE_PROCESSING || currentState == STATE_RESPONDING) {
       wsDoneReceived = true;
     } else {
       Serial.println("[WS] (ignored — not in active session)");
     }
+  }
+  else if (strcmp(type, "page_image") == 0) {
+    int vol = doc["volume"] | 0;
+    int page = doc["page"] | 0;
+    Serial.printf("[WS] Page image: Vol %d, Page %d\n", vol, page);
   }
   else {
     Serial.printf("[WS] Unknown type: %s\n", type);
@@ -459,14 +488,10 @@ static void handleBinaryMessage(uint8_t* payload, size_t length) {
     memcpy(block.data, payload + offset, toWrite);
     block.len = (uint16_t)toWrite;
 
-    if (xQueueSend(wsToSpkQueue, &block, 0) != pdTRUE) {
-      // Non-blocking: don't hold up the WS callback
-      // Speaker task will drain the queue; log only occasionally
-      static unsigned long lastDropLog = 0;
-      if (millis() - lastDropLog > 1000) {
-        lastDropLog = millis();
-        Serial.printf("[WS] Speaker queue full, dropping audio\n");
-      }
+    if (xQueueSend(wsToSpkQueue, &block, pdMS_TO_TICKS(500)) != pdTRUE) {
+      // 500ms backpressure: blocks until speaker drains a slot
+      // Only drops if speaker is truly stuck (unlikely)
+      Serial.println("[WS] Speaker queue full after 500ms, dropping chunk");
     }
 
     offset += toWrite;
