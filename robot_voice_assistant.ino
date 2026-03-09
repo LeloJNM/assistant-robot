@@ -50,12 +50,14 @@
 #define SPK_BIT_WIDTH      I2S_DATA_BIT_WIDTH_16BIT
 #define SPK_SLOT_MODE      I2S_SLOT_MODE_MONO
 
-// --- LEDs ---
-#define LED_BLUE_PIN       7   // Listening / Processing
-#define LED_GREEN_PIN      8   // Setup / Responding
+// --- LEDs (paired: two of each color) ---
+#define LED_BLUE1_PIN      39   // Listening / Processing
+#define LED_BLUE2_PIN      40
+#define LED_GREEN1_PIN     41   // Setup / Idle / Responding
+#define LED_GREEN2_PIN     42
 
 // --- Button ---
-#define BUTTON_PIN         13
+#define BUTTON_PIN         38
 #define DEBOUNCE_MS        80
 
 // --- Audio buffer (PSRAM) ---
@@ -240,9 +242,19 @@ static uint32_t computeRMS(const int16_t* samples, size_t count) {
 
 /* ======================= LED MANAGEMENT ======================= */
 
+static void setBlue(bool on) {
+  digitalWrite(LED_BLUE1_PIN, on ? HIGH : LOW);
+  digitalWrite(LED_BLUE2_PIN, on ? HIGH : LOW);
+}
+
+static void setGreen(bool on) {
+  digitalWrite(LED_GREEN1_PIN, on ? HIGH : LOW);
+  digitalWrite(LED_GREEN2_PIN, on ? HIGH : LOW);
+}
+
 static void ledsOff() {
-  digitalWrite(LED_BLUE_PIN, LOW);
-  digitalWrite(LED_GREEN_PIN, LOW);
+  setBlue(false);
+  setGreen(false);
 }
 
 static void updateLEDs() {
@@ -250,36 +262,36 @@ static void updateLEDs() {
 
   switch (currentState) {
     case STATE_SETUP:
-      digitalWrite(LED_BLUE_PIN, LOW);
+      setBlue(false);
       if (now - lastBlinkMs >= 500) {
         lastBlinkMs = now;
         blinkState = !blinkState;
-        digitalWrite(LED_GREEN_PIN, blinkState ? HIGH : LOW);
+        setGreen(blinkState);
       }
       break;
 
     case STATE_IDLE:
-      digitalWrite(LED_BLUE_PIN, LOW);
-      digitalWrite(LED_GREEN_PIN, HIGH);  // solid green = ready
+      setBlue(false);
+      setGreen(true);  // solid green = ready
       break;
 
     case STATE_LISTENING:
-      digitalWrite(LED_BLUE_PIN, HIGH);
-      digitalWrite(LED_GREEN_PIN, LOW);
+      setBlue(true);
+      setGreen(false);
       break;
 
     case STATE_PROCESSING:
-      digitalWrite(LED_GREEN_PIN, LOW);
+      setGreen(false);
       if (now - lastBlinkMs >= 250) {
         lastBlinkMs = now;
         blinkState = !blinkState;
-        digitalWrite(LED_BLUE_PIN, blinkState ? HIGH : LOW);
+        setBlue(blinkState);
       }
       break;
 
     case STATE_RESPONDING:
-      digitalWrite(LED_BLUE_PIN, LOW);
-      digitalWrite(LED_GREEN_PIN, HIGH);
+      setBlue(false);
+      setGreen(true);
       break;
   }
 }
@@ -773,8 +785,10 @@ void setup() {
   Serial.println("========================================\n");
 
   // --- GPIOs ---
-  pinMode(LED_BLUE_PIN, OUTPUT);
-  pinMode(LED_GREEN_PIN, OUTPUT);
+  pinMode(LED_BLUE1_PIN, OUTPUT);
+  pinMode(LED_BLUE2_PIN, OUTPUT);
+  pinMode(LED_GREEN1_PIN, OUTPUT);
+  pinMode(LED_GREEN2_PIN, OUTPUT);
   pinMode(BUTTON_PIN, INPUT_PULLUP);
   ledsOff();
 
