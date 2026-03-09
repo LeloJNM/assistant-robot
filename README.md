@@ -1,6 +1,6 @@
 # 🤖 Robot Voice Assistant — ESP32-S3
 
-Firmware de assistente de voz em tempo real para **ESP32-S3 DevKit N8R16**. O dispositivo captura áudio do microfone, transmite via **WebSocket bidirecional** para um servidor backend, e reproduz a resposta no alto-falante — tudo com latência mínima usando FreeRTOS.
+Firmware de assistente de voz em tempo real para **ESP32-S3 DevKit N8R16**. O dispositivo captura áudio do microfone, transmite via **WebSocket bidirecional** para um servidor backend, e reproduz a resposta no alto-falante — com streaming por sentença e latência mínima usando FreeRTOS.
 
 > O ESP32 é um **thin client de áudio**. Toda a inteligência (STT, LLM, TTS) reside no servidor.
 
@@ -10,11 +10,13 @@ Firmware de assistente de voz em tempo real para **ESP32-S3 DevKit N8R16**. O di
 
 - 🎙️ Captura de áudio via INMP441 (I2S, 16 kHz, 16-bit, mono)
 - 🔊 Reprodução de áudio via MAX98357A (I2S, 16 kHz)
-- 🌐 Streaming bidirecional via WebSocket (PCM raw binário)
+- 🌐 Streaming bidirecional via WebSocket (tokens LLM + PCM por sentença)
+- 🔇 VAD (Voice Activity Detection) local — auto-stop após silêncio
 - 🔄 Máquina de estados com feedback visual (LEDs) e sonoro (beep)
 - ⚡ Arquitetura FreeRTOS multi-task (3 tasks em 2 cores)
 - 🔁 Auto-reconexão WiFi + WebSocket
 - 🔘 Push-to-talk com debounce via interrupção
+- 📦 Backpressure de áudio (sem drops)
 
 ---
 
@@ -24,9 +26,11 @@ Firmware de assistente de voz em tempo real para **ESP32-S3 DevKit N8R16**. O di
 |---|---|
 | **INMP441** (Microfone) | SCK → GPIO 4, WS → GPIO 5, SD → GPIO 6, L/R → GND |
 | **MAX98357A** (Speaker) | BCLK → GPIO 15, LRC → GPIO 14, DIN → GPIO 16, GAIN → GND |
-| **LED Azul** | GPIO 7 |
-| **LED Verde** | GPIO 8 |
-| **Botão** | GPIO 13 (INPUT_PULLUP) |
+| **LED Azul 1** | GPIO 39 |
+| **LED Azul 2** | GPIO 40 |
+| **LED Verde 1** | GPIO 41 |
+| **LED Verde 2** | GPIO 42 |
+| **Botão** | GPIO 38 (INPUT_PULLUP) |
 
 ### Esquema de Conexão
 
@@ -45,9 +49,11 @@ GPIO 14 ────────────────────────
 GPIO 16 ────────────────────────────────── DIN
                                              GAIN ─── GND (9dB)
 
-GPIO 7  ──── LED Azul  ──── Resistor ──── GND
-GPIO 8  ──── LED Verde ──── Resistor ──── GND
-GPIO 13 ──── Botão ──── GND
+GPIO 39  ──── LED Azul 1  ──── Resistor ──── GND
+GPIO 40  ──── LED Azul 2  ──── Resistor ──── GND
+GPIO 41  ──── LED Verde 1 ──── Resistor ──── GND
+GPIO 42  ──── LED Verde 2 ──── Resistor ──── GND
+GPIO 38  ──── Botão ──── GND
 ```
 
 ---
@@ -61,11 +67,11 @@ GPIO 13 ──── Botão ──── GND
 │  ┌─────────────┐     ┌─────────────────────────────┐    │
 │  │ Task Mic    │     │   Task Rede / WebSocket     │    │
 │  │ (I2S RX)   │────▶│   - webSocket.loop()        │    │
-│  │ Core 1     │queue │   - sendBIN() mic chunks    │    │
+│  │ Core 1     │queue │   - sendBIN() WAV           │    │
 │  │ Prio 3     │     │   - Recebe JSON + binário   │    │
 │  └─────────────┘     │   Core 0 | Prio 4           │    │
 │                      └──────────────┬───────────────┘    │
-│                                     │ queue              │
+│                                     │ queue (48 slots)   │
 │                      ┌──────────────▼───────────────┐    │
 │                      │   Task Speaker (I2S TX)      │    │
 │                      │   - Consome audio buffer     │    │
@@ -82,9 +88,9 @@ GPIO 13 ──── Botão ──── GND
 | Estado | LED Azul | LED Verde | Descrição |
 |---|---|---|---|
 | **Setup** | Off | Piscando | Conectando WiFi, autenticando, abrindo WS |
-| **Idle** | Off | Off | Aguardando clique do botão |
-| **Listening** | Fixo | Off | Gravando e streaming de áudio para o servidor |
-| **Processing** | Piscando | Off | Servidor processando (STT → LLM → TTS) |
+| **Idle** | Off | Fixo | Pronto — aguardando clique do botão |
+| **Listening** | Fixo | Off | Gravando áudio (VAD ativo) |
+| **Processing** | Piscando | Off | Servidor processando (STT → LLM) |
 | **Responding** | Off | Fixo | Reproduzindo áudio da resposta |
 
 ---
@@ -188,7 +194,7 @@ arduino-cli monitor --port /dev/ttyUSB0 --config baudrate=115200
 ## 📡 Protocolo WebSocket
 
 ### ESP32 → Servidor
-- **Binário:** chunks PCM raw (16 kHz, int16, little-endian, mono)
+- **Binário:** áudio WAV completo (16 kHz, int16, mono, com header de 44 bytes)
 
 ### Servidor → ESP32
 
@@ -197,11 +203,34 @@ arduino-cli monitor --port /dev/ttyUSB0 --config baudrate=115200
 | TEXT | `{"type":"status","text":"transcrevendo..."}` |
 | TEXT | `{"type":"transcription","text":"<texto falado>"}` |
 | TEXT | `{"type":"status","text":"processando..."}` |
-| TEXT | `{"type":"response","text":"<resposta do agente>"}` |
-| TEXT | `{"type":"status","text":"gerando audio..."}` |
-| BINARY | Chunks PCM raw (16 kHz, int16, little-endian) |
-| TEXT | `{"type":"done"}` — fim do áudio |
+| TEXT | `{"type":"token","token":"<token LLM>"}` — streaming token a token |
+| TEXT | `{"type":"tts_start","text":"<frase>"}` — início do áudio de uma frase |
+| BINARY | Chunks PCM raw (16 kHz, int16, LE) ≤ 8 KB |
+| TEXT | `{"type":"tts_done"}` — fim do áudio da frase atual |
+| TEXT | `{"type":"page_image","volume":N,"page":N,"image_base64":"..."}` |
+| TEXT | `{"type":"done"}` — ciclo completo, pode gravar novamente |
 | TEXT | `{"type":"error","text":"<mensagem>"}` — erro |
+
+### Fluxo de uma interação
+
+```
+ESP32 → envia WAV ────────────────────────────── servidor
+     ← status: "transcrevendo..."
+     ← transcription: "Olá, como vai?"
+     ← status: "processando..."
+     ← token: "Ol"
+     ← token: "á!"
+     ← token: " Tu"
+     ← token: "do"  ...
+     ← tts_start: "Olá! Tudo bem?"          ← 1ª frase pronta
+     ← BINARY PCM chunks (≤ 8KB cada)
+     ← tts_done
+     ← token: " Co" ...
+     ← tts_start: "Como posso ajudar?"      ← 2ª frase
+     ← BINARY PCM chunks
+     ← tts_done
+     ← done                                 ← ciclo encerrado
+```
 
 ---
 
@@ -210,11 +239,12 @@ arduino-cli monitor --port /dev/ttyUSB0 --config baudrate=115200
 ```
 robot_WS/
 ├── README.md
-├── openapi.json                        # Documentação da API do servidor
+├── ESP32_API_DOCS.md                      # Documentação detalhada da API
+├── openapi.json                           # OpenAPI spec do servidor
 ├── robot_voice_assistant/
-│   └── robot_voice_assistant.ino       # Firmware principal
+│   └── robot_voice_assistant.ino          # Firmware principal
 └── tasks/
-    └── prd-voice-assistant.md          # PRD do projeto
+    └── prd-voice-assistant.md             # PRD do projeto
 ```
 
 ---
