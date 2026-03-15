@@ -8,13 +8,16 @@
  *  resposta no alto-falante MAX98357A.
  *
  *  Board : ESP32-S3 DevKit N8R16 (Arduino Core 3.x)
- *  Libs  : arduinoWebSockets (Markus Sattler), ArduinoJson v7, ESP_I2S.h
+ *  Libs  : arduinoWebSockets (Markus Sattler), ArduinoJson v7, ESP_I2S.h,
+ *          WiFiManager (tzapu), LittleFS
  *
  *  Referência I2S: DAZI-AI (github.com/zenhall/DAZI-AI)
  * ============================================================================
  */
 
 #include <WiFi.h>
+#include <WiFiManager.h>
+#include <LittleFS.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <WebSocketsClient.h>
@@ -23,15 +26,14 @@
 
 /* ======================= CONFIGURATION ======================= */
 
-// --- WiFi ---
-#define WIFI_SSID          "brisa-3729860"
-#define WIFI_PASSWORD      "qtexnykr"
-
-// --- Server ---
-#define SERVER_HOST        "192.168.0.3"
-#define SERVER_PORT        8000
+// --- Auth (fixed per device) ---
 #define AUTH_USERNAME      "aureliojr2002@gmail.com"
 #define AUTH_PASSWORD      "chuchu22"
+
+// --- Config persistence ---
+#define CONFIG_FILE        "/config.json"
+#define CONFIG_LONG_PRESS_MS  15000   // 15 seconds to trigger config portal
+#define CONFIG_AP_NAME     "WiFiDoTeco"
 
 // --- I2S RX (Microphone INMP441) ---
 #define MIC_SCK_PIN        4
@@ -153,6 +155,15 @@ static bool blinkState = false;
 // VAD state
 static volatile unsigned long lastVoiceMs = 0;
 static volatile bool voiceDetected = false;
+
+// Dynamic config (loaded from LittleFS, set via WiFiManager)
+static char cfgApiHost[128] = {0};
+static uint16_t cfgApiPort   = 80;
+static bool shouldSaveConfig = false;
+
+// Long-press config trigger
+static unsigned long buttonPressStart = 0;
+static bool          buttonHeld       = false;
 
 /* ===================== AUDIO BLOCK STRUCT ===================== */
 
@@ -327,35 +338,151 @@ static void handleButton() {
   }
 }
 
-/* ======================= WiFi ======================= */
+/* ======================= CONFIG (LittleFS) ======================= */
 
-static bool connectWiFi() {
-  Serial.printf("[WIFI] Connecting to %s...\n", WIFI_SSID);
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-
-  int attempts = 0;
-  while (WiFi.status() != WL_CONNECTED && attempts < 40) {
-    delay(500);
-    Serial.print(".");
-    attempts++;
+static void loadConfig() {
+  if (!LittleFS.begin(true)) {  // true = format on first use
+    Serial.println("[FS] LittleFS mount failed");
+    return;
   }
-  Serial.println();
+  if (!LittleFS.exists(CONFIG_FILE)) {
+    Serial.println("[FS] No config file found");
+    return;
+  }
+  File f = LittleFS.open(CONFIG_FILE, "r");
+  if (!f) {
+    Serial.println("[FS] Failed to open config file");
+    return;
+  }
+  JsonDocument doc;
+  if (deserializeJson(doc, f)) {
+    Serial.println("[FS] Failed to parse config JSON");
+    f.close();
+    return;
+  }
+  f.close();
+  strlcpy(cfgApiHost, doc["api_host"] | "", sizeof(cfgApiHost));
+  cfgApiPort = doc["api_port"] | 80;
+  Serial.printf("[FS] Loaded config: host=%s port=%d\n", cfgApiHost, cfgApiPort);
+}
 
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.printf("[WIFI] Connected! IP: %s\n", WiFi.localIP().toString().c_str());
-    return true;
+static void saveConfig() {
+  JsonDocument doc;
+  doc["api_host"] = cfgApiHost;
+  doc["api_port"] = cfgApiPort;
+  File f = LittleFS.open(CONFIG_FILE, "w");
+  if (!f) {
+    Serial.println("[FS] Failed to open config for writing");
+    return;
+  }
+  serializeJson(doc, f);
+  f.close();
+  Serial.println("[FS] Config saved");
+}
+
+/**
+ * Parses "host:port" or "host" into cfgApiHost + cfgApiPort.
+ * If no port is specified, defaults to 80.
+ */
+static void parseApiUrl(const char* input) {
+  strlcpy(cfgApiHost, input, sizeof(cfgApiHost));
+  cfgApiPort = 80;
+
+  char* colon = strchr(cfgApiHost, ':');
+  if (colon) {
+    *colon = '\0';
+    uint16_t p = (uint16_t)atoi(colon + 1);
+    cfgApiPort = (p > 0) ? p : 80;
+  }
+}
+
+/**
+ * Opens the WiFiManager captive portal (blocking).
+ * AP name: "RobotVoice-Setup". Timeout: 3 minutes.
+ */
+static void startConfigPortal() {
+  Serial.println("[CFG] Entering config portal...");
+
+  // Build current value for the text field
+  char currentUrl[150] = {0};
+  if (cfgApiPort != 80 && strlen(cfgApiHost) > 0) {
+    snprintf(currentUrl, sizeof(currentUrl), "%s:%d", cfgApiHost, cfgApiPort);
+  } else {
+    strlcpy(currentUrl, cfgApiHost, sizeof(currentUrl));
   }
 
-  Serial.println("[WIFI] Connection FAILED");
-  return false;
+  WiFiManager wm;
+  WiFiManagerParameter apiParam("api_url", "API URL (host:port)", currentUrl, 140);
+  wm.addParameter(&apiParam);
+  wm.setSaveParamsCallback([]() { shouldSaveConfig = true; });
+  wm.setConfigPortalTimeout(180);  // 3 min timeout
+
+  // Blocking — opens AP
+  if (!wm.startConfigPortal(CONFIG_AP_NAME)) {
+    Serial.println("[CFG] Portal timed out, restarting...");
+    ESP.restart();
+  }
+
+  // Parse and save the new API URL
+  parseApiUrl(apiParam.getValue());
+  if (shouldSaveConfig) {
+    saveConfig();
+    shouldSaveConfig = false;
+  }
+
+  Serial.printf("[CFG] Config set: host=%s port=%d\n", cfgApiHost, cfgApiPort);
+}
+
+/* ============== LONG-PRESS CONFIG TRIGGER ============== */
+
+/**
+ * Checks for a 15-second continuous button press.
+ * While holding: blue LEDs blink rapidly.
+ * After 15s: green LEDs confirm for 1s, then config portal opens.
+ */
+static void handleLongPressConfig() {
+  bool pressed = (digitalRead(BUTTON_PIN) == LOW);
+
+  if (pressed && !buttonHeld) {
+    // Button just pressed — start timer
+    buttonHeld = true;
+    buttonPressStart = millis();
+  } else if (pressed && buttonHeld) {
+    unsigned long held = millis() - buttonPressStart;
+
+    // Visual feedback: blink blue rapidly while holding
+    if ((millis() / 150) % 2) {
+      setBlue(true);
+    } else {
+      setBlue(false);
+    }
+
+    if (held >= CONFIG_LONG_PRESS_MS) {
+      // Confirmation: solid green for 1 second
+      ledsOff();
+      setGreen(true);
+      delay(1000);
+      ledsOff();
+
+      // Enter config portal (blocking), then restart
+      startConfigPortal();
+      ESP.restart();
+    }
+  } else {
+    // Button released before 15s
+    if (buttonHeld) {
+      buttonHeld = false;
+      // Restore LED state based on current system state
+      updateLEDs();
+    }
+  }
 }
 
 /* ======================= AUTH ======================= */
 
 static bool authenticate() {
-  char url[128];
-  snprintf(url, sizeof(url), "http://%s:%d/auth/login", SERVER_HOST, SERVER_PORT);
+  char url[256];
+  snprintf(url, sizeof(url), "http://%s:%d/auth/login", cfgApiHost, cfgApiPort);
   Serial.printf("[AUTH] POST %s\n", url);
 
   HTTPClient http;
@@ -513,7 +640,7 @@ static void handleBinaryMessage(uint8_t* payload, size_t length) {
 static void webSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
   switch (type) {
     case WStype_CONNECTED:
-      Serial.printf("[WS] Connected to ws://%s:%d\n", SERVER_HOST, SERVER_PORT);
+      Serial.printf("[WS] Connected to ws://%s:%d\n", cfgApiHost, cfgApiPort);
       wsConnected = true;
       setState(STATE_IDLE);
       break;
@@ -553,9 +680,9 @@ static void webSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
 static void connectWebSocket() {
   char path[600];
   snprintf(path, sizeof(path), "/esp32/voice?token=%s", jwtToken);
-  Serial.printf("[WS] Connecting to ws://%s:%d%s\n", SERVER_HOST, SERVER_PORT, "/esp32/voice?token=***");
+  Serial.printf("[WS] Connecting to ws://%s:%d%s\n", cfgApiHost, cfgApiPort, "/esp32/voice?token=***");
 
-  webSocket.begin(SERVER_HOST, SERVER_PORT, path);
+  webSocket.begin(cfgApiHost, cfgApiPort, path);
   webSocket.onEvent(webSocketEvent);
   webSocket.setReconnectInterval(3000);
   // TTS on CPU can take 30+ seconds for long responses — use very generous timeouts
@@ -822,12 +949,27 @@ void setup() {
     while (1) delay(1000);
   }
 
-  // --- WiFi ---
-  if (!connectWiFi()) {
-    Serial.println("[FATAL] WiFi failed! Restarting in 5s...");
-    delay(5000);
+  // --- Load saved config from LittleFS ---
+  loadConfig();
+
+  // --- WiFi via WiFiManager ---
+  if (strlen(cfgApiHost) == 0) {
+    // First boot or no config: force config portal
+    Serial.println("[CFG] No API URL configured, opening portal...");
+    startConfigPortal();
     ESP.restart();
   }
+
+  {
+    WiFiManager wm;
+    wm.setConfigPortalTimeout(30);
+    if (!wm.autoConnect(CONFIG_AP_NAME)) {
+      Serial.println("[WIFI] Failed to connect. Restarting in 3s...");
+      delay(3000);
+      ESP.restart();
+    }
+  }
+  Serial.printf("[WIFI] Connected! IP: %s\n", WiFi.localIP().toString().c_str());
 
   // --- Auth ---
   if (!authenticate()) {
@@ -857,6 +999,7 @@ void setup() {
 /* ======================= LOOP ======================= */
 
 void loop() {
+  handleLongPressConfig();  // check 15s long-press BEFORE normal button handling
   updateLEDs();
   handleButton();
 
@@ -870,15 +1013,12 @@ void loop() {
                   stateNames[currentState]);
   }
 
-  // WiFi reconnection
+  // WiFi reconnection — restart cleanly so WiFiManager handles reconnect
   if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("[WIFI] Connection lost! Reconnecting...");
+    Serial.println("[WIFI] Connection lost! Restarting in 3s...");
     setState(STATE_SETUP);
-    connectWiFi();
-    if (WiFi.status() == WL_CONNECTED) {
-      authenticate();
-      connectWebSocket();
-    }
+    delay(3000);
+    ESP.restart();
   }
 
   vTaskDelay(pdMS_TO_TICKS(10));
