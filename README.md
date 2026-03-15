@@ -17,6 +17,9 @@ Firmware de assistente de voz em tempo real para **ESP32-S3 DevKit N8R16**. O di
 - 🔁 Auto-reconexão WiFi + WebSocket
 - 🔘 Push-to-talk com debounce via interrupção
 - 📦 Backpressure de áudio (sem drops)
+- 📶 **WiFiManager** — configuração de WiFi e API via portal web captivo (sem hardcoding)
+- 💾 **LittleFS** — persistência de configurações na flash (sobrevive a reboots)
+- 🔧 **Long-press 15s** — botão para reconfigurar WiFi/API a qualquer momento
 
 ---
 
@@ -92,6 +95,7 @@ GPIO 38  ──── Botão ──── GND
 | **Listening** | Fixo | Off | Gravando áudio (VAD ativo) |
 | **Processing** | Piscando | Off | Servidor processando (STT → LLM) |
 | **Responding** | Off | Fixo | Reproduzindo áudio da resposta |
+| **Config (long-press)** | Piscando rápido | Verde sólido (confirmação) | Segurando botão 15s → portal WiFiManager |
 
 ---
 
@@ -99,26 +103,27 @@ GPIO 38  ──── Botão ──── GND
 
 | Biblioteca | Versão | Uso |
 |---|---|---|
-| [ESP32 Arduino Core](https://github.com/espressif/arduino-esp32) | 3.x | Board support + `ESP_I2S.h` |
+| [ESP32 Arduino Core](https://github.com/espressif/arduino-esp32) | 3.x | Board support + `ESP_I2S.h` + LittleFS |
 | [arduinoWebSockets](https://github.com/Links2004/arduinoWebSockets) | 2.x | Cliente WebSocket |
 | [ArduinoJson](https://arduinojson.org/) | 7.x | Parsing de mensagens JSON do servidor |
+| [WiFiManager](https://github.com/tzapu/WiFiManager) | 2.x | Provisioning WiFi via portal web captivo |
 
 ---
 
 ## 🚀 Instalação
 
-### 1. Configurar Credenciais
+### 1. Configuração (WiFiManager)
 
-Edite as constantes no topo de `robot_voice_assistant.ino`:
+**Não é necessário editar credenciais no código.** O firmware usa WiFiManager para configuração dinâmica:
 
-```cpp
-#define WIFI_SSID      "sua-rede-wifi"
-#define WIFI_PASSWORD   "sua-senha-wifi"
-#define AUTH_USERNAME   "seu-email@example.com"
-#define AUTH_PASSWORD   "sua-senha"
-#define SERVER_HOST    "192.168.0.6"
-#define SERVER_PORT     8000
-```
+1. **Primeiro boot:** O ESP32 cria automaticamente um AP chamado `WiFiDoTeco`
+2. Conecte ao AP pelo celular/PC e abra `192.168.4.1` no navegador
+3. Selecione sua rede WiFi, insira a senha, e preencha o campo **API URL** (ex: `192.168.0.3:8000` ou `api.exemplo.com`)
+4. Salve → o ESP32 reinicia e conecta automaticamente
+
+> **Para reconfigurar:** Segure o botão (GPIO 38) por **15 segundos**. Os LEDs azuis piscam durante a contagem. Quando os LEDs verdes acendem sólido (confirmação), o portal de config abre novamente.
+
+> **Nota:** Se a API não usa porta personalizada (ex: deploy em produção), basta informar apenas o host (ex: `api.exemplo.com`) — a porta 80 será usada como padrão.
 
 ---
 
@@ -140,6 +145,7 @@ Edite as constantes no topo de `robot_voice_assistant.ino`:
 2. Pesquise e instale:
    - **WebSockets** por Markus Sattler (versão 2.x)
    - **ArduinoJson** por Benoît Blanchon (versão 7.x)
+   - **WiFiManager** por tzapu (versão 2.x)
 
 #### Configurar a Board
 
@@ -173,6 +179,7 @@ arduino-cli core install esp32:esp32
 # Instalar bibliotecas
 arduino-cli lib install "WebSockets"
 arduino-cli lib install "ArduinoJson"
+arduino-cli lib install "WiFiManager"
 
 # Compilar
 arduino-cli compile \
