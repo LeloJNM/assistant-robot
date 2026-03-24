@@ -16,6 +16,7 @@
  */
 
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <WiFiManager.h>
 #include <LittleFS.h>
 #include <HTTPClient.h>
@@ -158,7 +159,8 @@ static volatile bool voiceDetected = false;
 
 // Dynamic config (loaded from LittleFS, set via WiFiManager)
 static char cfgApiHost[128] = {0};
-static uint16_t cfgApiPort   = 80;
+static uint16_t cfgApiPort   = 443;
+static bool cfgApiSSL        = true;    // true = https/wss, false = http/ws
 static bool shouldSaveConfig = false;
 
 // Long-press config trigger
@@ -362,14 +364,17 @@ static void loadConfig() {
   }
   f.close();
   strlcpy(cfgApiHost, doc["api_host"] | "", sizeof(cfgApiHost));
-  cfgApiPort = doc["api_port"] | 80;
-  Serial.printf("[FS] Loaded config: host=%s port=%d\n", cfgApiHost, cfgApiPort);
+  cfgApiPort = doc["api_port"] | 443;
+  cfgApiSSL  = doc["api_ssl"] | true;
+  Serial.printf("[FS] Loaded config: host=%s port=%d ssl=%s\n",
+                cfgApiHost, cfgApiPort, cfgApiSSL ? "yes" : "no");
 }
 
 static void saveConfig() {
   JsonDocument doc;
   doc["api_host"] = cfgApiHost;
   doc["api_port"] = cfgApiPort;
+  doc["api_ssl"]  = cfgApiSSL;
   File f = LittleFS.open(CONFIG_FILE, "w");
   if (!f) {
     Serial.println("[FS] Failed to open config for writing");
@@ -381,18 +386,51 @@ static void saveConfig() {
 }
 
 /**
- * Parses "host:port" or "host" into cfgApiHost + cfgApiPort.
- * If no port is specified, defaults to 80.
+ * Parses a full URL or "host:port" into cfgApiHost + cfgApiPort + cfgApiSSL.
+ * Accepted formats:
+ *   https://example.com          -> host=example.com, port=443, ssl=true
+ *   https://example.com:8443     -> host=example.com, port=8443, ssl=true
+ *   http://example.com           -> host=example.com, port=80,  ssl=false
+ *   http://example.com:3000      -> host=example.com, port=3000, ssl=false
+ *   example.com:3000             -> host=example.com, port=3000, ssl=false
+ *   example.com                  -> host=example.com, port=443,  ssl=true  (default)
  */
 static void parseApiUrl(const char* input) {
-  strlcpy(cfgApiHost, input, sizeof(cfgApiHost));
-  cfgApiPort = 80;
+  char tmp[256];
+  strlcpy(tmp, input, sizeof(tmp));
 
-  char* colon = strchr(cfgApiHost, ':');
+  // Trim trailing whitespace and slashes
+  size_t len = strlen(tmp);
+  while (len > 0 && (tmp[len - 1] == ' ' || tmp[len - 1] == '/')) {
+    tmp[--len] = '\0';
+  }
+
+  const char* hostStart = tmp;
+
+  // Detect and strip scheme
+  if (strncmp(tmp, "https://", 8) == 0) {
+    cfgApiSSL  = true;
+    cfgApiPort = 443;
+    hostStart  = tmp + 8;
+  } else if (strncmp(tmp, "http://", 7) == 0) {
+    cfgApiSSL  = false;
+    cfgApiPort = 80;
+    hostStart  = tmp + 7;
+  } else {
+    // No scheme — default to HTTPS
+    cfgApiSSL  = true;
+    cfgApiPort = 443;
+  }
+
+  // Copy host part
+  strlcpy(cfgApiHost, hostStart, sizeof(cfgApiHost));
+
+  // Check for port after the host (last colon that's not inside brackets)
+  char* colon = strrchr(cfgApiHost, ':');
   if (colon) {
     *colon = '\0';
     uint16_t p = (uint16_t)atoi(colon + 1);
-    cfgApiPort = (p > 0) ? p : 80;
+    if (p > 0) cfgApiPort = p;
   }
 }
 
@@ -403,16 +441,21 @@ static void parseApiUrl(const char* input) {
 static void startConfigPortal() {
   Serial.println("[CFG] Entering config portal...");
 
-  // Build current value for the text field
-  char currentUrl[150] = {0};
-  if (cfgApiPort != 80 && strlen(cfgApiHost) > 0) {
-    snprintf(currentUrl, sizeof(currentUrl), "%s:%d", cfgApiHost, cfgApiPort);
-  } else {
-    strlcpy(currentUrl, cfgApiHost, sizeof(currentUrl));
+  // Build current value for the text field — show full URL
+  char currentUrl[200] = {0};
+  if (strlen(cfgApiHost) > 0) {
+    uint16_t defaultPort = cfgApiSSL ? 443 : 80;
+    if (cfgApiPort != defaultPort) {
+      snprintf(currentUrl, sizeof(currentUrl), "%s://%s:%d",
+               cfgApiSSL ? "https" : "http", cfgApiHost, cfgApiPort);
+    } else {
+      snprintf(currentUrl, sizeof(currentUrl), "%s://%s",
+               cfgApiSSL ? "https" : "http", cfgApiHost);
+    }
   }
 
   WiFiManager wm;
-  WiFiManagerParameter apiParam("api_url", "API URL (host:port)", currentUrl, 140);
+  WiFiManagerParameter apiParam("api_url", "API URL (e.g. https://example.ngrok-free.app)", currentUrl, 190);
   wm.addParameter(&apiParam);
   wm.setSaveParamsCallback([]() { shouldSaveConfig = true; });
   wm.setConfigPortalTimeout(180);  // 3 min timeout
@@ -430,7 +473,8 @@ static void startConfigPortal() {
     shouldSaveConfig = false;
   }
 
-  Serial.printf("[CFG] Config set: host=%s port=%d\n", cfgApiHost, cfgApiPort);
+  Serial.printf("[CFG] Config set: %s://%s:%d\n",
+               cfgApiSSL ? "https" : "http", cfgApiHost, cfgApiPort);
 }
 
 /* ============== LONG-PRESS CONFIG TRIGGER ============== */
@@ -482,12 +526,29 @@ static void handleLongPressConfig() {
 
 static bool authenticate() {
   char url[256];
-  snprintf(url, sizeof(url), "http://%s:%d/auth/login", cfgApiHost, cfgApiPort);
+  uint16_t defaultPort = cfgApiSSL ? 443 : 80;
+  if (cfgApiPort == defaultPort) {
+    snprintf(url, sizeof(url), "%s://%s/auth/login",
+             cfgApiSSL ? "https" : "http", cfgApiHost);
+  } else {
+    snprintf(url, sizeof(url), "%s://%s:%d/auth/login",
+             cfgApiSSL ? "https" : "http", cfgApiHost, cfgApiPort);
+  }
   Serial.printf("[AUTH] POST %s\n", url);
 
   HTTPClient http;
-  http.begin(url);
+
+  if (cfgApiSSL) {
+    // Use WiFiClientSecure for HTTPS — skip cert verification (fine for dev/ngrok)
+    static WiFiClientSecure secureClient;
+    secureClient.setInsecure();  // accept any certificate
+    http.begin(secureClient, url);
+  } else {
+    http.begin(url);
+  }
+
   http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+  http.setTimeout(15000);  // 15s timeout for HTTPS (TLS handshake takes longer)
 
   char body[256];
   snprintf(body, sizeof(body), "username=%s&password=%s", AUTH_USERNAME, AUTH_PASSWORD);
@@ -640,7 +701,8 @@ static void handleBinaryMessage(uint8_t* payload, size_t length) {
 static void webSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
   switch (type) {
     case WStype_CONNECTED:
-      Serial.printf("[WS] Connected to ws://%s:%d\n", cfgApiHost, cfgApiPort);
+      Serial.printf("[WS] Connected to %s://%s:%d\n",
+                    cfgApiSSL ? "wss" : "ws", cfgApiHost, cfgApiPort);
       wsConnected = true;
       setState(STATE_IDLE);
       break;
@@ -680,9 +742,14 @@ static void webSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
 static void connectWebSocket() {
   char path[600];
   snprintf(path, sizeof(path), "/esp32/voice?token=%s", jwtToken);
-  Serial.printf("[WS] Connecting to ws://%s:%d%s\n", cfgApiHost, cfgApiPort, "/esp32/voice?token=***");
+  Serial.printf("[WS] Connecting to %s://%s:%d%s\n",
+                cfgApiSSL ? "wss" : "ws", cfgApiHost, cfgApiPort, "/esp32/voice?token=***");
 
-  webSocket.begin(cfgApiHost, cfgApiPort, path);
+  if (cfgApiSSL) {
+    webSocket.beginSSL(cfgApiHost, cfgApiPort, path);
+  } else {
+    webSocket.begin(cfgApiHost, cfgApiPort, path);
+  }
   webSocket.onEvent(webSocketEvent);
   webSocket.setReconnectInterval(3000);
   // TTS on CPU can take 30+ seconds for long responses — use very generous timeouts
