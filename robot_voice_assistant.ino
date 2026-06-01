@@ -8,8 +8,7 @@
         *  resposta no alto-falante MAX98357A.
         *
         *  Board : ESP32-S3 DevKit N8R16 (Arduino Core 3.x)
-        *  Libs  : arduinoWebSockets (Markus Sattler), ArduinoJson v7, ESP_I2S.h,
-        *          WiFiManager (tzapu), LittleFS
+        *  Libs  : arduinoWebSockets (Markus Sattler), ArduinoJson v7, ESP_I2S.h
         *
         *  Referência I2S: DAZI-AI (github.com/zenhall/DAZI-AI)
         * ============================================================================
@@ -17,8 +16,6 @@
 
         #include <WiFi.h>
         #include <WiFiClientSecure.h>
-        #include <WiFiManager.h>
-        #include <LittleFS.h>
         #include <HTTPClient.h>
         #include <ArduinoJson.h>
         #include <WebSocketsClient.h>
@@ -27,14 +24,19 @@
 
         /* ======================= CONFIGURATION ======================= */
 
+        // --- WiFi ---
+        #define WIFI_SSID          "brisa-3729860"
+        #define WIFI_PASSWORD      "qtexnykr"
+
+        // --- Server (change this to your ngrok URL or local IP) ---
+        // Examples:
+        //   "http://192.168.0.3:8000"          -> local, no SSL
+        //   "https://abc123.ngrok-free.app"     -> ngrok, SSL
+        #define SERVER_URL         "http://192.168.0.3:8000"
+
         // --- Auth (fixed per device) ---
         #define AUTH_USERNAME      "aureliojr2002@gmail.com"
         #define AUTH_PASSWORD      "chuchu22"
-
-        // --- Config persistence ---
-        #define CONFIG_FILE        "/config.json"
-        #define CONFIG_LONG_PRESS_MS  15000   // 15 seconds to trigger config portal
-        #define CONFIG_AP_NAME     "WiFiDoTeco"
 
         // --- I2S RX (Microphone INMP441) ---
         #define MIC_SCK_PIN        4
@@ -157,15 +159,10 @@
         static volatile unsigned long lastVoiceMs = 0;
         static volatile bool voiceDetected = false;
 
-        // Dynamic config (loaded from LittleFS, set via WiFiManager)
-        static char cfgApiHost[128] = {0};
-        static uint16_t cfgApiPort   = 443;
-        static bool cfgApiSSL        = true;    // true = https/wss, false = http/ws
-        static bool shouldSaveConfig = false;
-
-        // Long-press config trigger
-        static unsigned long buttonPressStart = 0;
-        static bool          buttonHeld       = false;
+        // Parsed from SERVER_URL at startup
+        static char    serverHost[128] = {0};
+        static uint16_t serverPort     = 80;
+        static bool    serverSSL       = false;
 
         /* ===================== AUDIO BLOCK STRUCT ===================== */
 
@@ -309,150 +306,49 @@
           }
         }
 
-        /* ======================= BUTTON HANDLING ======================= */
+/* ======================= BUTTON HANDLING ======================= */
 
-        static void IRAM_ATTR buttonISR() {
-          unsigned long now = millis();
-          if (now - lastButtonMs >= DEBOUNCE_MS) {
-            lastButtonMs = now;
-            buttonFlag = true;
-          }
-        }
+static void IRAM_ATTR buttonISR() {
+  unsigned long now = millis();
+  if (now - lastButtonMs >= DEBOUNCE_MS) {
+    lastButtonMs = now;
+    buttonFlag = true;
+  }
+}
 
-        /**
-        * Common helper: starts a new listening session.
-        * Called by both button press and serial "ok" command.
-        */
-        static void startListening(const char* source) {
-          if (currentState != STATE_IDLE || !wsConnected) return;
+static void handleButton() {
+  if (!buttonFlag) return;
+  buttonFlag = false;
 
-          Serial.printf("[%s] -> start listening\n", source);
-          enqueueBeep();
+  if (currentState == STATE_IDLE && wsConnected) {
+    Serial.println("[BTN] Click -> start listening");
+    enqueueBeep();
 
-          // Reset recording buffer
-          recordSampleCount = 0;
-          recordingReady = false;
-          micDone = false;
-          firstBinaryChunk = true;
-          wsDoneReceived = false;
-          listenStartMs = millis();
-          lastVoiceMs   = millis();
-          voiceDetected = false;
-          setState(STATE_LISTENING);
-        }
+    // Reset recording buffer
+    recordSampleCount = 0;
+    recordingReady = false;
+    micDone = false;
+    firstBinaryChunk = true;
+    wsDoneReceived = false;
+    listenStartMs = millis();
+    lastVoiceMs   = millis();
+    voiceDetected = false;
+    setState(STATE_LISTENING);
+  }
+}
 
-        /**
-        * Common helper: force-stops an active recording.
-        * Called by serial "stop" command.
-        */
-        static void stopListening(const char* source) {
-          if (currentState != STATE_LISTENING) return;
-
-          Serial.printf("[%s] -> stop listening\n", source);
-          micDone = true;
-          recordingReady = true;  // signal network task to send whatever was recorded
-        }
-
-        static void handleButton() {
-          if (!buttonFlag) return;
-          buttonFlag = false;
-          startListening("BTN");
-        }
-
-        /* ===================== SERIAL COMMAND HANDLING ===================== */
-
-        static char serialCmdBuf[32];
-        static uint8_t serialCmdLen = 0;
+        /* ======================= URL PARSER ======================= */
 
         /**
-        * Reads serial input line-by-line.
-        *   "ok"   -> start listening (same as button press)
-        *   "stop" -> force-stop current recording
-        */
-        static void handleSerialCommand() {
-          while (Serial.available()) {
-            char c = (char)Serial.read();
-
-            if (c == '\n' || c == '\r') {
-              if (serialCmdLen == 0) continue;  // ignore empty lines
-
-              serialCmdBuf[serialCmdLen] = '\0';
-
-              // Trim and compare (case-insensitive)
-              if (strcasecmp(serialCmdBuf, "ok") == 0) {
-                startListening("SERIAL");
-              } else if (strcasecmp(serialCmdBuf, "stop") == 0) {
-                stopListening("SERIAL");
-              } else {
-                Serial.printf("[SERIAL] Unknown command: '%s'\n", serialCmdBuf);
-                Serial.println("[SERIAL] Available commands: ok, stop");
-              }
-
-              serialCmdLen = 0;  // reset buffer
-            } else {
-              if (serialCmdLen < sizeof(serialCmdBuf) - 1) {
-                serialCmdBuf[serialCmdLen++] = c;
-              }
-            }
-          }
-        }
-
-        /* ======================= CONFIG (LittleFS) ======================= */
-
-        static void loadConfig() {
-          if (!LittleFS.begin(true)) {  // true = format on first use
-            Serial.println("[FS] LittleFS mount failed");
-            return;
-          }
-          if (!LittleFS.exists(CONFIG_FILE)) {
-            Serial.println("[FS] No config file found");
-            return;
-          }
-          File f = LittleFS.open(CONFIG_FILE, "r");
-          if (!f) {
-            Serial.println("[FS] Failed to open config file");
-            return;
-          }
-          JsonDocument doc;
-          if (deserializeJson(doc, f)) {
-            Serial.println("[FS] Failed to parse config JSON");
-            f.close();
-            return;
-          }
-          f.close();
-          strlcpy(cfgApiHost, doc["api_host"] | "", sizeof(cfgApiHost));
-          cfgApiPort = doc["api_port"] | 443;
-          cfgApiSSL  = doc["api_ssl"] | true;
-          Serial.printf("[FS] Loaded config: host=%s port=%d ssl=%s\n",
-                        cfgApiHost, cfgApiPort, cfgApiSSL ? "yes" : "no");
-        }
-
-        static void saveConfig() {
-          JsonDocument doc;
-          doc["api_host"] = cfgApiHost;
-          doc["api_port"] = cfgApiPort;
-          doc["api_ssl"]  = cfgApiSSL;
-          File f = LittleFS.open(CONFIG_FILE, "w");
-          if (!f) {
-            Serial.println("[FS] Failed to open config for writing");
-            return;
-          }
-          serializeJson(doc, f);
-          f.close();
-          Serial.println("[FS] Config saved");
-        }
-
-        /**
-        * Parses a full URL or "host:port" into cfgApiHost + cfgApiPort + cfgApiSSL.
+        * Parses SERVER_URL into serverHost, serverPort, serverSSL.
         * Accepted formats:
         *   https://example.com          -> host=example.com, port=443, ssl=true
         *   https://example.com:8443     -> host=example.com, port=8443, ssl=true
-        *   http://example.com           -> host=example.com, port=80,  ssl=false
-        *   http://example.com:3000      -> host=example.com, port=3000, ssl=false
+        *   http://192.168.0.3:8000      -> host=192.168.0.3, port=8000, ssl=false
         *   example.com:3000             -> host=example.com, port=3000, ssl=false
-        *   example.com                  -> host=example.com, port=443,  ssl=true  (default)
+        *   example.com                  -> host=example.com, port=443, ssl=true (default)
         */
-        static void parseApiUrl(const char* input) {
+        static void parseServerUrl(const char* input) {
           char tmp[256];
           strlcpy(tmp, input, sizeof(tmp));
 
@@ -466,146 +362,80 @@
 
           // Detect and strip scheme
           if (strncmp(tmp, "https://", 8) == 0) {
-            cfgApiSSL  = true;
-            cfgApiPort = 443;
+            serverSSL  = true;
+            serverPort = 443;
             hostStart  = tmp + 8;
           } else if (strncmp(tmp, "http://", 7) == 0) {
-            cfgApiSSL  = false;
-            cfgApiPort = 80;
+            serverSSL  = false;
+            serverPort = 80;
             hostStart  = tmp + 7;
           } else {
             // No scheme — default to HTTPS
-            cfgApiSSL  = true;
-            cfgApiPort = 443;
+            serverSSL  = true;
+            serverPort = 443;
           }
 
           // Copy host part
-          strlcpy(cfgApiHost, hostStart, sizeof(cfgApiHost));
+          strlcpy(serverHost, hostStart, sizeof(serverHost));
 
-          // Check for port after the host (last colon that's not inside brackets)
-          char* colon = strrchr(cfgApiHost, ':');
+          // Extract port if present (last colon)
+          char* colon = strrchr(serverHost, ':');
           if (colon) {
             *colon = '\0';
             uint16_t p = (uint16_t)atoi(colon + 1);
-            if (p > 0) cfgApiPort = p;
+            if (p > 0) serverPort = p;
           }
         }
 
-        /**
-        * Opens the WiFiManager captive portal (blocking).
-        * AP name: "RobotVoice-Setup". Timeout: 3 minutes.
-        */
-        static void startConfigPortal() {
-          Serial.println("[CFG] Entering config portal...");
+        /* ======================= WIFI ======================= */
 
-          // Build current value for the text field — show full URL
-          char currentUrl[200] = {0};
-          if (strlen(cfgApiHost) > 0) {
-            uint16_t defaultPort = cfgApiSSL ? 443 : 80;
-            if (cfgApiPort != defaultPort) {
-              snprintf(currentUrl, sizeof(currentUrl), "%s://%s:%d",
-                      cfgApiSSL ? "https" : "http", cfgApiHost, cfgApiPort);
-            } else {
-              snprintf(currentUrl, sizeof(currentUrl), "%s://%s",
-                      cfgApiSSL ? "https" : "http", cfgApiHost);
-            }
+        static bool connectWiFi() {
+          Serial.printf("[WIFI] Connecting to %s", WIFI_SSID);
+          WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
+          int attempts = 0;
+          while (WiFi.status() != WL_CONNECTED && attempts < 40) {
+            delay(500);
+            Serial.print(".");
+            attempts++;
+          }
+          Serial.println();
+
+          if (WiFi.status() == WL_CONNECTED) {
+            Serial.printf("[WIFI] Connected! IP: %s\n", WiFi.localIP().toString().c_str());
+            return true;
           }
 
-          WiFiManager wm;
-          WiFiManagerParameter apiParam("api_url", "API URL (e.g. https://example.ngrok-free.app)", currentUrl, 190);
-          wm.addParameter(&apiParam);
-          wm.setSaveParamsCallback([]() { shouldSaveConfig = true; });
-          wm.setConfigPortalTimeout(180);  // 3 min timeout
-
-          // Blocking — opens AP
-          if (!wm.startConfigPortal(CONFIG_AP_NAME)) {
-            Serial.println("[CFG] Portal timed out, restarting...");
-            ESP.restart();
-          }
-
-          // Parse and save the new API URL
-          parseApiUrl(apiParam.getValue());
-          if (shouldSaveConfig) {
-            saveConfig();
-            shouldSaveConfig = false;
-          }
-
-          Serial.printf("[CFG] Config set: %s://%s:%d\n",
-                      cfgApiSSL ? "https" : "http", cfgApiHost, cfgApiPort);
-        }
-
-        /* ============== LONG-PRESS CONFIG TRIGGER ============== */
-
-        /**
-        * Checks for a 15-second continuous button press.
-        * While holding: blue LEDs blink rapidly.
-        * After 15s: green LEDs confirm for 1s, then config portal opens.
-        */
-        static void handleLongPressConfig() {
-          bool pressed = (digitalRead(BUTTON_PIN) == LOW);
-
-          if (pressed && !buttonHeld) {
-            // Button just pressed — start timer
-            buttonHeld = true;
-            buttonPressStart = millis();
-          } else if (pressed && buttonHeld) {
-            unsigned long held = millis() - buttonPressStart;
-
-            // Visual feedback: blink blue rapidly while holding
-            if ((millis() / 150) % 2) {
-              setBlue(true);
-            } else {
-              setBlue(false);
-            }
-
-            if (held >= CONFIG_LONG_PRESS_MS) {
-              // Confirmation: solid green for 1 second
-              ledsOff();
-              setGreen(true);
-              delay(1000);
-              ledsOff();
-
-              // Enter config portal (blocking), then restart
-              startConfigPortal();
-              ESP.restart();
-            }
-          } else {
-            // Button released before 15s
-            if (buttonHeld) {
-              buttonHeld = false;
-              // Restore LED state based on current system state
-              updateLEDs();
-            }
-          }
+          Serial.println("[WIFI] Connection FAILED!");
+          return false;
         }
 
         /* ======================= AUTH ======================= */
 
         static bool authenticate() {
           char url[256];
-          uint16_t defaultPort = cfgApiSSL ? 443 : 80;
-          if (cfgApiPort == defaultPort) {
+          uint16_t defaultPort = serverSSL ? 443 : 80;
+          if (serverPort == defaultPort) {
             snprintf(url, sizeof(url), "%s://%s/auth/login",
-                    cfgApiSSL ? "https" : "http", cfgApiHost);
+                     serverSSL ? "https" : "http", serverHost);
           } else {
             snprintf(url, sizeof(url), "%s://%s:%d/auth/login",
-                    cfgApiSSL ? "https" : "http", cfgApiHost, cfgApiPort);
+                     serverSSL ? "https" : "http", serverHost, serverPort);
           }
           Serial.printf("[AUTH] POST %s\n", url);
 
           HTTPClient http;
 
-          if (cfgApiSSL) {
-            // Use WiFiClientSecure for HTTPS — skip cert verification (fine for dev/ngrok)
+          if (serverSSL) {
             static WiFiClientSecure secureClient;
-            secureClient.setInsecure();  // accept any certificate
+            secureClient.setInsecure();  // accept any certificate (fine for dev/ngrok)
             http.begin(secureClient, url);
           } else {
             http.begin(url);
           }
 
           http.addHeader("Content-Type", "application/x-www-form-urlencoded");
-          http.setTimeout(15000);  // 15s timeout for HTTPS (TLS handshake takes longer)
+          http.setTimeout(15000);  // 15s timeout (TLS handshake can be slow)
 
           char body[256];
           snprintf(body, sizeof(body), "username=%s&password=%s", AUTH_USERNAME, AUTH_PASSWORD);
@@ -759,7 +589,7 @@
           switch (type) {
             case WStype_CONNECTED:
               Serial.printf("[WS] Connected to %s://%s:%d\n",
-                            cfgApiSSL ? "wss" : "ws", cfgApiHost, cfgApiPort);
+                            serverSSL ? "wss" : "ws", serverHost, serverPort);
               wsConnected = true;
               setState(STATE_IDLE);
               break;
@@ -800,12 +630,12 @@
           char path[600];
           snprintf(path, sizeof(path), "/esp32/voice?token=%s", jwtToken);
           Serial.printf("[WS] Connecting to %s://%s:%d%s\n",
-                        cfgApiSSL ? "wss" : "ws", cfgApiHost, cfgApiPort, "/esp32/voice?token=***");
+                        serverSSL ? "wss" : "ws", serverHost, serverPort, "/esp32/voice?token=***");
 
-          if (cfgApiSSL) {
-            webSocket.beginSSL(cfgApiHost, cfgApiPort, path);
+          if (serverSSL) {
+            webSocket.beginSSL(serverHost, serverPort, path);
           } else {
-            webSocket.begin(cfgApiHost, cfgApiPort, path);
+            webSocket.begin(serverHost, serverPort, path);
           }
           webSocket.onEvent(webSocketEvent);
           webSocket.setReconnectInterval(3000);
@@ -1073,27 +903,17 @@
             while (1) delay(1000);
           }
 
-          // --- Load saved config from LittleFS ---
-          loadConfig();
+          // --- Parse server URL ---
+          parseServerUrl(SERVER_URL);
+          Serial.printf("[CFG] Server: %s://%s:%d\n",
+                        serverSSL ? "https" : "http", serverHost, serverPort);
 
-          // --- WiFi via WiFiManager ---
-          if (strlen(cfgApiHost) == 0) {
-            // First boot or no config: force config portal
-            Serial.println("[CFG] No API URL configured, opening portal...");
-            startConfigPortal();
+          // --- WiFi ---
+          if (!connectWiFi()) {
+            Serial.println("[FATAL] WiFi connection failed! Restarting in 5s...");
+            delay(5000);
             ESP.restart();
           }
-
-          {
-            WiFiManager wm;
-            wm.setConfigPortalTimeout(30);
-            if (!wm.autoConnect(CONFIG_AP_NAME)) {
-              Serial.println("[WIFI] Failed to connect. Restarting in 3s...");
-              delay(3000);
-              ESP.restart();
-            }
-          }
-          Serial.printf("[WIFI] Connected! IP: %s\n", WiFi.localIP().toString().c_str());
 
           // --- Auth ---
           if (!authenticate()) {
@@ -1123,10 +943,8 @@
         /* ======================= LOOP ======================= */
 
         void loop() {
-          handleLongPressConfig();  // check 15s long-press BEFORE normal button handling
           updateLEDs();
           handleButton();
-          handleSerialCommand();    // serial commands: "ok" to start, "stop" to stop
 
           // Periodic heap monitoring
           static unsigned long lastHeapLog = 0;
@@ -1138,12 +956,14 @@
                           stateNames[currentState]);
           }
 
-          // WiFi reconnection — restart cleanly so WiFiManager handles reconnect
+          // WiFi reconnection
           if (WiFi.status() != WL_CONNECTED) {
-            Serial.println("[WIFI] Connection lost! Restarting in 3s...");
-            setState(STATE_SETUP);
-            delay(3000);
-            ESP.restart();
+            Serial.println("[WIFI] Connection lost, reconnecting...");
+            connectWiFi();
+            if (WiFi.status() == WL_CONNECTED) {
+              authenticate();
+              connectWebSocket();
+            }
           }
 
           vTaskDelay(pdMS_TO_TICKS(10));
