@@ -254,7 +254,7 @@ esp_err_t es7210_new_codec(const es7210_i2c_config_t *i2c_conf, es7210_dev_handl
     ESP_RETURN_ON_FALSE(i2c_conf, ESP_ERR_INVALID_ARG, TAG, "invalid device config pointer");
     ESP_RETURN_ON_FALSE(handle_out, ESP_ERR_INVALID_ARG, TAG, "invalid device handle pointer");
 
-    struct es7210_dev_t *handle = calloc(1, sizeof(struct es7210_dev_t));
+    struct es7210_dev_t *handle = (struct es7210_dev_t *)calloc(1, sizeof(struct es7210_dev_t));
     ESP_RETURN_ON_FALSE(handle, ESP_ERR_NO_MEM, TAG, "memory allocation for device handler failed");
 
     handle->i2c_port = i2c_conf->i2c_port;
