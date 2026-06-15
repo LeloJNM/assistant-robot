@@ -40,7 +40,7 @@
         // Examples:
         //   "http://192.168.0.3:8000"          -> local, no SSL
         //   "https://abc123.ngrok-free.app"     -> ngrok, SSL
-        #define SERVER_URL         "http://192.168.0.3:8000"
+        #define SERVER_URL         "http://192.168.0.7:8000"
 
         // --- Auth (fixed per device) ---
         #define AUTH_USERNAME      "aureliojr2002@gmail.com"
