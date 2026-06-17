@@ -1,4 +1,4 @@
-        /**
+'        /**
         * ============================================================================
         *  Robot Voice Assistant v2 — Waveshare ESP32-S3-AUDIO-Board v1.1
         * ============================================================================
@@ -40,7 +40,7 @@
         // Examples:
         //   "http://192.168.0.3:8000"          -> local, no SSL
         //   "https://abc123.ngrok-free.app"     -> ngrok, SSL
-        #define SERVER_URL         "http://192.168.0.7:8000"
+        #define SERVER_URL         "http://192.168.0.6:8000"
 
         // --- Auth (fixed per device) ---
         #define AUTH_USERNAME      "aureliojr2002@gmail.com"
@@ -288,6 +288,31 @@
         static void setAllLEDs(CRGB color) {
           fill_solid(leds, WS2812_COUNT, color);
           FastLED.show();
+        }
+
+        /**
+         * Boot-stage LED indicator — call during setup() to show progress.
+         * Each stage lights up LEDs in a distinct color so you know where
+         * the boot process is even without a serial monitor.
+         */
+        static void showBootStage(CRGB color, int litCount = WS2812_COUNT) {
+          for (int i = 0; i < WS2812_COUNT; i++) {
+            leds[i] = (i < litCount) ? color : CRGB::Black;
+          }
+          FastLED.show();
+        }
+
+        /**
+         * Error LED indicator — solid red blink pattern.
+         * Blocks for the given duration so the user can see it.
+         */
+        static void showErrorLEDs(int blinkCount = 5) {
+          for (int i = 0; i < blinkCount; i++) {
+            setAllLEDs(CRGB::Red);
+            delay(300);
+            setAllLEDs(CRGB::Black);
+            delay(200);
+          }
         }
 
         static void updateLEDs() {
@@ -993,67 +1018,114 @@ static void handleButton() {
         /* ======================= SETUP ======================= */
 
         void setup() {
+          // ====== IMMEDIATE LED INIT — first thing, before anything else ======
+          // This ensures the user sees light the moment the board powers on,
+          // whether running on battery or USB. No serial dependency.
+          FastLED.addLeds<WS2812B, WS2812_PIN, RGB>(leds, WS2812_COUNT)
+                 .setCorrection(TypicalLEDStrip);
+          FastLED.setBrightness(80);
+          setAllLEDs(CRGB(255, 100, 0));  // BRIGHT ORANGE = "I'm alive, booting!"
+
+          // Serial is optional — works with or without USB connected
           Serial.begin(115200);
-          delay(1000);
+          delay(500);  // reduced from 1000ms — just enough for serial to stabilize
           Serial.println("\n\n========================================");
           Serial.println("  Robot Voice Assistant v2 — Waveshare");
           Serial.println("========================================\n");
-
-          // --- WS2812B LEDs ---
-          FastLED.addLeds<WS2812B, WS2812_PIN, GRB>(leds, WS2812_COUNT)
-                 .setCorrection(TypicalLEDStrip);
-          FastLED.setBrightness(80);
-          setAllLEDs(CRGB::Black);
 
           // --- BOOT button (GPIO0) ---
           pinMode(BUTTON_PIN, INPUT_PULLUP);
 
           setState(STATE_SETUP);
 
-          // --- Allocate recording buffer in PSRAM ---
+          // ====== STAGE 1: Memory allocation (1 LED orange) ======
+          showBootStage(CRGB(255, 100, 0), 1);
+          Serial.println("[BOOT] Stage 1/5: Allocating memory...");
+
           recordBuffer = (int16_t*)heap_caps_malloc(MAX_RECORD_BYTES, MALLOC_CAP_SPIRAM);
           if (!recordBuffer) {
             Serial.println("[FATAL] Failed to allocate record buffer in PSRAM!");
+            setAllLEDs(CRGB::Red);  // SOLID RED = fatal error
             while (1) delay(1000);
           }
           Serial.printf("[MEM] Record buffer: %d bytes in PSRAM (max %d sec)\n",
                         (int)MAX_RECORD_BYTES, MAX_RECORD_SECS);
 
-          // --- FreeRTOS Queue ---
           wsToSpkQueue = xQueueCreate(SPK_QUEUE_LEN, sizeof(AudioBlock_t));
           if (!wsToSpkQueue) {
             Serial.println("[FATAL] Failed to create speaker queue!");
+            setAllLEDs(CRGB::Red);
             while (1) delay(1000);
           }
           Serial.printf("[QUEUE] wsToSpk: %d slots, AudioBlock: %d bytes\n",
                         SPK_QUEUE_LEN, (int)sizeof(AudioBlock_t));
 
-          // --- Audio (I2C + TCA9555 + ES8311 + ES7210 + I2S) ---
+          // ====== STAGE 2: Audio hardware init (2 LEDs blue) ======
+          showBootStage(CRGB::Blue, 2);
+          Serial.println("[BOOT] Stage 2/5: Initializing audio hardware...");
+
           if (!initAudio()) {
             Serial.println("[FATAL] Audio init failed!");
-            while (1) delay(1000);
+            setAllLEDs(CRGB::Red);
+            while (1) { showErrorLEDs(3); delay(2000); }  // blink red forever
           }
 
-          // --- Parse server URL ---
+          // ====== STAGE 3: WiFi connection (3 LEDs cyan) ======
+          showBootStage(CRGB::Cyan, 3);
+          Serial.println("[BOOT] Stage 3/5: Connecting to WiFi...");
+
           parseServerUrl(SERVER_URL);
           Serial.printf("[CFG] Server: %s://%s:%d\n",
                         serverSSL ? "https" : "http", serverHost, serverPort);
 
-          // --- WiFi ---
-          if (!connectWiFi()) {
-            Serial.println("[FATAL] WiFi connection failed! Restarting in 5s...");
-            delay(5000);
-            ESP.restart();
+          // Retry WiFi with visible LED feedback (no silent reboot!)
+          {
+            int wifiRetries = 0;
+            while (!connectWiFi()) {
+              wifiRetries++;
+              Serial.printf("[WIFI] Retry %d/5...\n", wifiRetries);
+              showErrorLEDs(3);  // blink red 3x to show failure
+              if (wifiRetries >= 5) {
+                Serial.println("[FATAL] WiFi failed after 5 retries. Restarting...");
+                // Fast red pulse before restart so user sees something
+                for (int i = 0; i < 10; i++) {
+                  setAllLEDs(CRGB::Red); delay(100);
+                  setAllLEDs(CRGB::Black); delay(100);
+                }
+                ESP.restart();
+              }
+              showBootStage(CRGB::Cyan, 3);  // back to cyan for retry
+              delay(2000);
+            }
           }
 
-          // --- Auth ---
-          if (!authenticate()) {
-            Serial.println("[FATAL] Auth failed! Restarting in 5s...");
-            delay(5000);
-            ESP.restart();
+          // ====== STAGE 4: Authentication (4 LEDs yellow) ======
+          showBootStage(CRGB(255, 200, 0), 4);
+          Serial.println("[BOOT] Stage 4/5: Authenticating...");
+
+          {
+            int authRetries = 0;
+            while (!authenticate()) {
+              authRetries++;
+              Serial.printf("[AUTH] Retry %d/3...\n", authRetries);
+              showErrorLEDs(2);
+              if (authRetries >= 3) {
+                Serial.println("[FATAL] Auth failed after 3 retries. Restarting...");
+                for (int i = 0; i < 10; i++) {
+                  setAllLEDs(CRGB::Red); delay(100);
+                  setAllLEDs(CRGB::Black); delay(100);
+                }
+                ESP.restart();
+              }
+              showBootStage(CRGB(255, 200, 0), 4);
+              delay(2000);
+            }
           }
 
-          // --- WebSocket ---
+          // ====== STAGE 5: WebSocket + Tasks (5 LEDs purple → green) ======
+          showBootStage(CRGB::Purple, 5);
+          Serial.println("[BOOT] Stage 5/5: Starting WebSocket & tasks...");
+
           connectWebSocket();
 
           // --- BOOT button interrupt ---
@@ -1064,6 +1136,13 @@ static void handleButton() {
           xTaskCreatePinnedToCore(taskMicrophone, "mic",  TASK_MIC_STACK, NULL, TASK_MIC_PRIO, &taskMicHandle, 1);
           xTaskCreatePinnedToCore(taskSpeaker,    "spk",  TASK_SPK_STACK, NULL, TASK_SPK_PRIO, &taskSpkHandle, 1);
           xTaskCreatePinnedToCore(taskButtons,    "btn",  TASK_BTN_STACK, NULL, TASK_BTN_PRIO, NULL, 0);
+
+          // ====== BOOT COMPLETE — flash green to celebrate ======
+          for (int i = 0; i < 3; i++) {
+            setAllLEDs(CRGB::Green); delay(200);
+            setAllLEDs(CRGB::Black); delay(150);
+          }
+          setAllLEDs(CRGB::Green);  // solid green while waiting for WS
 
           Serial.println("\n[SETUP] All systems initialized.");
           Serial.println("[SETUP] Waiting for WebSocket connection...\n");
@@ -1100,3 +1179,4 @@ static void handleButton() {
 
           vTaskDelay(pdMS_TO_TICKS(10));
         }
+'

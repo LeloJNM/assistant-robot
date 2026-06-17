@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<title>Descritivo Técnico — Robô Assistente de Sala Maker</title>
+<style>
+body{font-family:Segoe UI,Arial,sans-serif;max-width:800px;margin:40px auto;padding:0 20px;color:#1a1a1a;font-size:14px;line-height:1.6}
+h1{color:#1a5276;border-bottom:3px solid #2e86c1;padding-bottom:10px;font-size:24px}
+h2{color:#1a5276;border-bottom:1px solid #aed6f1;padding-bottom:6px;margin-top:30px;font-size:18px}
+h3{color:#2874a6;font-size:15px}
+table{border-collapse:collapse;width:100%;margin:15px 0;font-size:13px}
+th,td{border:1px solid #d5dbdb;padding:8px 12px;text-align:left}
+th{background:#2e86c1;color:white;font-weight:600}
+tr:nth-child(even){background:#f2f8fd}
+code{background:#eaf2f8;padding:2px 6px;border-radius:3px;font-size:13px}
+pre{background:#f4f6f7;padding:12px;border-radius:6px;overflow-x:auto;font-size:12px}
+pre code{background:none;padding:0}
+strong{color:#1a5276}
+hr{border:none;border-top:1px solid #d5dbdb;margin:25px 0}
+</style></head><body><h1>Descritivo Técnico — Robô Assistente de Sala Maker</h1>
+
+<h2>1. Visão Geral</h2>
+
+<p>O Robô Assistente de Sala Maker é um dispositivo educacional interativo projetado para transformar a experiência de aprendizagem em salas maker e espaços de criatividade. Com design compacto e aparência amigável, o robô atua como um companheiro inteligente que responde às dúvidas das crianças por meio de conversas naturais em voz — aproximando a tecnologia de inteligência artificial do cotidiano escolar de forma acessível e lúdica.</p>
+
+<p>O funcionamento é intuitivo: a criança pressiona um botão, faz sua pergunta em voz alta, e em poucos segundos o robô responde com uma voz sintetizada clara e natural. Por trás dessa interação simples, opera um pipeline completo de IA que inclui reconhecimento automático de fala, processamento de linguagem natural com base de conhecimento contextualizada para o ambiente maker, e síntese de voz em tempo real com streaming por sentença — garantindo que a resposta comece a ser ouvida antes mesmo de ser totalmente gerada.</p>
+
+<p>O dispositivo foi concebido como um <strong>cliente leve de áudio</strong>: toda a inteligência artificial é processada em um servidor local conectado à mesma rede Wi-Fi, enquanto o robô se dedica exclusivamente à captura e reprodução de áudio. A escolha do microcontrolador <strong>ESP32-S3</strong> como núcleo do projeto se deu por reunir em um único chip todas as capacidades necessárias: processador dual-core de 240 MHz, conectividade Wi-Fi nativa, suporte a dois barramentos I2S simultâneos (essencial para operar microfone e alto-falante ao mesmo tempo), 8 MB de PSRAM para buffers de áudio, e ampla compatibilidade com o ecossistema Arduino — combinando desempenho, custo acessível e facilidade de desenvolvimento. Essa arquitetura permite um hardware compacto e de baixo custo, ao mesmo tempo em que oferece respostas rápidas e contextualizadas, tornando o robô uma ferramenta pedagógica acessível para instituições de ensino.</p>
+
+<p><strong>Dimensões aproximadas:</strong> 15 × 12 cm</p>
+
+<hr />
+
+<h2>2. Componentes Eletrônicos</h2>
+
+<table>
+<thead>
+<tr>
+  <th>Componente</th>
+  <th>Especificação</th>
+  <th>Função</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><strong>Microcontrolador</strong></td>
+  <td>ESP32-S3 DevKit N8R16 (16 MB Flash, 8 MB PSRAM)</td>
+  <td>Controle central, Wi-Fi, processamento de áudio</td>
+</tr>
+<tr>
+  <td><strong>Microfone</strong></td>
+  <td>INMP441 (MEMS, I2S, omnidirecional)</td>
+  <td>Captura de voz da criança</td>
+</tr>
+<tr>
+  <td><strong>Amplificador de áudio</strong></td>
+  <td>MAX98357A (I2S, classe D, 3W)</td>
+  <td>Amplificação do sinal de áudio para o alto-falante</td>
+</tr>
+<tr>
+  <td><strong>Alto-falante</strong></td>
+  <td>4 Ω, 3 W</td>
+  <td>Reprodução da resposta em voz sintetizada</td>
+</tr>
+<tr>
+  <td><strong>LED indicador azul</strong></td>
+  <td>LED 5mm azul + resistor limitador</td>
+  <td>Feedback visual: escutando / processando</td>
+</tr>
+<tr>
+  <td><strong>LED indicador verde</strong></td>
+  <td>LED 5mm verde + resistor limitador</td>
+  <td>Feedback visual: pronto / respondendo</td>
+</tr>
+<tr>
+  <td><strong>Botão push-to-talk</strong></td>
+  <td>Push button normalmente aberto</td>
+  <td>Acionamento da gravação de voz</td>
+</tr>
+<tr>
+  <td><strong>Bateria</strong></td>
+  <td>Li-Po 3.7V recarregável (célula 18650 ou similar)</td>
+  <td>Alimentação portátil</td>
+</tr>
+<tr>
+  <td><strong>Módulo de carregamento</strong></td>
+  <td>TP4056 com conector USB-C</td>
+  <td>Carregamento da bateria via USB-C</td>
+</tr>
+</tbody>
+</table>
+
+<hr />
+
+<h2>3. Pinagem e Conexões</h2>
+
+<h3>3.1 Microfone INMP441</h3>
+
+<table>
+<thead>
+<tr>
+  <th>Pino INMP441</th>
+  <th>Pino ESP32-S3</th>
+  <th>Função</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>VDD</td>
+  <td>3.3V</td>
+  <td>Alimentação</td>
+</tr>
+<tr>
+  <td>GND</td>
+  <td>GND</td>
+  <td>Terra</td>
+</tr>
+<tr>
+  <td>SCK</td>
+  <td>GPIO 4</td>
+  <td>Clock serial (I2S BCLK)</td>
+</tr>
+<tr>
+  <td>WS</td>
+  <td>GPIO 5</td>
+  <td>Word Select (I2S LRCLK)</td>
+</tr>
+<tr>
+  <td>SD</td>
+  <td>GPIO 6</td>
+  <td>Serial Data (I2S DIN)</td>
+</tr>
+<tr>
+  <td>L/R</td>
+  <td>GND</td>
+  <td>Canal esquerdo (mono)</td>
+</tr>
+</tbody>
+</table>
+
+<h3>3.2 Amplificador MAX98357A</h3>
+
+<table>
+<thead>
+<tr>
+  <th>Pino MAX98357A</th>
+  <th>Pino ESP32-S3</th>
+  <th>Função</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>VIN</td>
+  <td>5V (via regulador/bateria)</td>
+  <td>Alimentação</td>
+</tr>
+<tr>
+  <td>GND</td>
+  <td>GND</td>
+  <td>Terra</td>
+</tr>
+<tr>
+  <td>BCLK</td>
+  <td>GPIO 15</td>
+  <td>Bit Clock (I2S)</td>
+</tr>
+<tr>
+  <td>LRC</td>
+  <td>GPIO 14</td>
+  <td>Left/Right Clock (I2S)</td>
+</tr>
+<tr>
+  <td>DIN</td>
+  <td>GPIO 16</td>
+  <td>Data In (I2S)</td>
+</tr>
+<tr>
+  <td>GAIN</td>
+  <td>GND</td>
+  <td>Ganho fixo em 9 dB</td>
+</tr>
+</tbody>
+</table>
+
+<h3>3.3 LEDs e Botão</h3>
+
+<table>
+<thead>
+<tr>
+  <th>Componente</th>
+  <th>Pino ESP32-S3</th>
+  <th>Configuração</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>LED Azul</td>
+  <td>GPIO 7</td>
+  <td>Saída digital + resistor série</td>
+</tr>
+<tr>
+  <td>LED Verde</td>
+  <td>GPIO 8</td>
+  <td>Saída digital + resistor série</td>
+</tr>
+<tr>
+  <td>Botão</td>
+  <td>GPIO 13</td>
+  <td>INPUT_PULLUP (botão conecta ao GND)</td>
+</tr>
+</tbody>
+</table>
+
+<h3>3.4 Alimentação</h3>
+
+<table>
+<thead>
+<tr>
+  <th>Componente</th>
+  <th>Conexão</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Bateria Li-Po 3.7V</td>
+  <td>Conecta ao módulo TP4056 (B+ / B−)</td>
+</tr>
+<tr>
+  <td>TP4056 USB-C</td>
+  <td>Recarga via cabo USB-C</td>
+</tr>
+<tr>
+  <td>Saída TP4056 (OUT+/OUT−)</td>
+  <td>Alimenta o ESP32-S3 (pino VIN/5V ou 3V3 via regulador)</td>
+</tr>
+</tbody>
+</table>
+
+<hr />
+
+<h2>4. Fabricação</h2>
+
+<h3>4.1 Carcaça — Impressão 3D</h3>
+
+<p>A carcaça do robô é fabricada por <strong>impressão 3D</strong> em filamento adequado para este tipo de aplicação. Ela cumpre duas funções:</p>
+
+<ol>
+<li><strong>Proteção:</strong> oculta toda a eletrônica interna (PCB, bateria, fiação) das crianças.</li>
+<li><strong>Estética:</strong> dá ao dispositivo a aparência de um robô amigável e atrativo para o público infantil da sala maker.</li>
+</ol>
+
+<p>O design é compacto (15 × 12 cm) e inclui aberturas para o microfone, alto-falante, LEDs, botão e conector USB-C de recarga.</p>
+
+<h3>4.2 Placa de Circuito Impresso (PCB) — KiCad</h3>
+
+<p>A PCB interna foi projetada utilizando o software livre <strong>KiCad</strong>, seguindo o fluxo:</p>
+
+<ol>
+<li><strong>Esquemático:</strong> diagramação do circuito elétrico completo, incluindo as conexões do ESP32-S3, módulos I2S (INMP441 e MAX98357A), LEDs, botão e circuito de alimentação (TP4056 + bateria).</li>
+<li><strong>Layout da PCB:</strong> posicionamento dos componentes e roteamento das trilhas, dimensionado para caber dentro da carcaça de 15 × 12 cm.</li>
+<li><strong>Fabricação:</strong> a PCB pode ser produzida por serviços de prototipagem ou corrosão caseira.</li>
+</ol>
+
+<p>A PCB centraliza todas as conexões, elimina a necessidade de fios soltos e garante robustez mecânica para uso em ambiente escolar.</p>
+
+<hr />
+
+<h2>5. Arquitetura de Software</h2>
+
+<h3>5.1 Firmware (ESP32-S3)</h3>
+
+<p>O firmware é escrito em <strong>C++ (Arduino Framework)</strong> em um único arquivo (<code>robot_voice_assistant.ino</code>) e utiliza a seguinte arquitetura:</p>
+
+<ul>
+<li><p><strong>FreeRTOS Multi-task:</strong> três tarefas concorrentes rodando em dois núcleos do processador:</p>
+
+<ul>
+<li><strong>Task Microfone</strong> (Core 1, Prioridade 3): captura áudio via I2S a 16 kHz e armazena em buffer PSRAM.</li>
+<li><strong>Task Rede</strong> (Core 0, Prioridade 4): gerencia a conexão WebSocket, envia áudio WAV e recebe mensagens do servidor.</li>
+<li><strong>Task Speaker</strong> (Core 1, Prioridade 5): reproduz áudio PCM recebido via I2S no alto-falante.</li>
+</ul></li>
+<li><p><strong>Máquina de Estados:</strong> controla o comportamento do dispositivo com feedback visual por LEDs:</p></li>
+</ul>
+
+<table>
+<thead>
+<tr>
+  <th>Estado</th>
+  <th>LED Azul</th>
+  <th>LED Verde</th>
+  <th>Comportamento</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Setup</td>
+  <td>Apagado</td>
+  <td>Piscando</td>
+  <td>Conectando Wi-Fi, autenticando, abrindo WebSocket</td>
+</tr>
+<tr>
+  <td>Idle</td>
+  <td>Apagado</td>
+  <td>Fixo</td>
+  <td>Pronto — aguardando botão</td>
+</tr>
+<tr>
+  <td>Listening</td>
+  <td>Fixo</td>
+  <td>Apagado</td>
+  <td>Gravando voz (VAD ativo)</td>
+</tr>
+<tr>
+  <td>Processing</td>
+  <td>Piscando</td>
+  <td>Apagado</td>
+  <td>Servidor processando</td>
+</tr>
+<tr>
+  <td>Responding</td>
+  <td>Apagado</td>
+  <td>Fixo</td>
+  <td>Reproduzindo resposta em áudio</td>
+</tr>
+</tbody>
+</table>
+
+<ul>
+<li><strong>VAD (Voice Activity Detection):</strong> detecção local de silêncio por energia RMS. A gravação para automaticamente após 1.5 segundos de silêncio.</li>
+<li><strong>Controle de fluxo de áudio:</strong> fila de 48 blocos (~96 KB) com bloqueio de 500 ms, garantindo que nenhum trecho de áudio seja descartado.</li>
+</ul>
+
+<h3>5.2 Servidor Backend</h3>
+
+<p>O servidor roda na rede local e executa o pipeline completo de IA:</p>
+
+<ol>
+<li><strong>STT (Speech-to-Text):</strong> transcrição do áudio enviado pelo robô usando OpenAI Whisper.</li>
+<li><strong>LLM (Large Language Model):</strong> processamento da pergunta com RAG (Retrieval-Augmented Generation), utilizando uma base de conhecimento contextualizada para a sala maker.</li>
+<li><strong>TTS (Text-to-Speech):</strong> síntese de voz com Kokoro TTS, gerando áudio PCM 16 kHz que é transmitido de volta ao robô em tempo real.</li>
+</ol>
+
+<p>O servidor faz <strong>streaming por sentença</strong>: conforme a IA gera cada frase da resposta, o TTS é acionado imediatamente e o áudio é transmitido ao robô, reduzindo significativamente a latência percebida pela criança.</p>
+
+<h3>5.3 Protocolo de Comunicação</h3>
+
+<p>A comunicação entre o robô e o servidor utiliza <strong>WebSocket bidirecional</strong> com autenticação JWT:</p>
+
+<p><strong>Robô → Servidor:</strong>
+- Áudio WAV binário (16 kHz, mono, 16-bit PCM)</p>
+
+<p><strong>Servidor → Robô:</strong>
+- Tokens LLM em tempo real (para possível exibição em display)
+- Áudio PCM em chunks de até 8 KB por sentença
+- Mensagens de controle JSON (status, transcrição, início/fim de frase, erros)</p>
+
+<hr />
+
+<h2>6. Fluxo de Interação</h2>
+
+<pre><code>Criança pressiona o botão
+        │
+        ▼
+[LED Azul acende] — Gravando voz
+        │
+        ▼
+VAD detecta 1.5s de silêncio → envia áudio WAV ao servidor
+        │
+        ▼
+[LED Azul pisca] — Servidor processando
+        │
+        ├─ STT: transcreve a fala
+        ├─ LLM: gera resposta com base no contexto da sala maker
+        └─ TTS: sintetiza voz por sentença
+                │
+                ▼
+[LED Verde acende] — Reproduzindo resposta no alto-falante
+        │
+        ▼
+[LED Verde fixo] — Pronto para nova pergunta
+</code></pre>
+
+<hr />
+
+<h2>7. Bibliotecas e Ferramentas</h2>
+
+<table>
+<thead>
+<tr>
+  <th>Ferramenta / Biblioteca</th>
+  <th>Versão</th>
+  <th>Uso</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Arduino Framework (ESP32 Core)</td>
+  <td>3.x</td>
+  <td>Compilação do firmware</td>
+</tr>
+<tr>
+  <td>arduinoWebSockets</td>
+  <td>2.x</td>
+  <td>Cliente WebSocket bidirecional</td>
+</tr>
+<tr>
+  <td>ArduinoJson</td>
+  <td>7.x</td>
+  <td>Parsing de mensagens JSON</td>
+</tr>
+<tr>
+  <td>ESP_I2S.h</td>
+  <td>(incluso no core)</td>
+  <td>Driver I2S para microfone e speaker</td>
+</tr>
+<tr>
+  <td>KiCad</td>
+  <td>8.x</td>
+  <td>Projeto do esquemático e PCB</td>
+</tr>
+<tr>
+  <td>FastAPI + Uvicorn</td>
+  <td>—</td>
+  <td>Servidor backend (Python)</td>
+</tr>
+<tr>
+  <td>Kokoro TTS</td>
+  <td>—</td>
+  <td>Síntese de voz local</td>
+</tr>
+<tr>
+  <td>OpenAI Whisper</td>
+  <td>—</td>
+  <td>Reconhecimento de fala</td>
+</tr>
+</tbody>
+</table>
+
+<hr />
+
+<h2>8. Especificações Técnicas Resumidas</h2>
+
+<table>
+<thead>
+<tr>
+  <th>Parâmetro</th>
+  <th>Valor</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Microcontrolador</td>
+  <td>ESP32-S3 (Dual-core Xtensa LX7, 240 MHz)</td>
+</tr>
+<tr>
+  <td>Memória Flash</td>
+  <td>16 MB</td>
+</tr>
+<tr>
+  <td>PSRAM</td>
+  <td>8 MB (OPI)</td>
+</tr>
+<tr>
+  <td>Conectividade</td>
+  <td>Wi-Fi 802.11 b/g/n (2.4 GHz)</td>
+</tr>
+<tr>
+  <td>Taxa de amostragem de áudio</td>
+  <td>16 kHz, 16-bit, mono</td>
+</tr>
+<tr>
+  <td>Alto-falante</td>
+  <td>4 Ω, 3 W</td>
+</tr>
+<tr>
+  <td>Bateria</td>
+  <td>Li-Po 3.7 V recarregável</td>
+</tr>
+<tr>
+  <td>Carregamento</td>
+  <td>USB-C (módulo TP4056)</td>
+</tr>
+<tr>
+  <td>Dimensões</td>
+  <td>~15 × 12 cm</td>
+</tr>
+<tr>
+  <td>Protocolo de comunicação</td>
+  <td>WebSocket (WS) sobre TCP/IP</td>
+</tr>
+<tr>
+  <td>Autenticação</td>
+  <td>JWT (JSON Web Token)</td>
+</tr>
+</tbody>
+</table>
+</body></html>
