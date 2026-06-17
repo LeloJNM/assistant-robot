@@ -26,6 +26,8 @@
         #include <math.h>
         #include <Wire.h>
         #include <FastLED.h>
+        #include "esp_sleep.h"
+        #include "driver/rtc_io.h"
         #include "es8311.h"
         #include "es7210.h"
         #include "TCA9555PWR.h"
@@ -73,6 +75,10 @@
         #define EXIO_KEY2          10   // KEY2 — Listen (alternate)
         #define EXIO_KEY3          11   // KEY3 — Volume DOWN
 
+        // --- External Buttons (direct GPIO, active LOW with pull-up) ---
+        #define EXT_PTT_PIN        3    // IO3 — External Push-to-Talk button
+        #define EXT_SLEEP_PIN      4    // IO4 — External Deep Sleep button
+
         // --- WS2812B Onboard RGB LEDs ---
         #define WS2812_PIN         38
         #define WS2812_COUNT       5
@@ -80,6 +86,11 @@
         // --- BOOT button (direct GPIO, active LOW) ---
         #define BUTTON_PIN         0
         #define DEBOUNCE_MS        80
+
+        // --- Deep Sleep ---
+        #define DEEP_SLEEP_LONG_PRESS_MS  3000   // Hold BOOT 3s → deep sleep
+        // Wake sources: GPIO0 (BOOT) or GPIO4 (external sleep button)
+        #define WAKEUP_MASK  ((1ULL << GPIO_NUM_0) | (1ULL << GPIO_NUM_4))
 
         // --- Volume ---
         #define VOLUME_DEFAULT     70
@@ -178,9 +189,15 @@
         static volatile bool firstBinaryChunk = true;
         static volatile unsigned long listenStartMs = 0;
 
-        // Button
+        // Button — PTT trigger flag (set by GPIO0 short-press, KEY2, EXIO12)
         static volatile bool buttonFlag = false;
+
+        // GPIO0 press/release tracking (long-press = sleep)
         static volatile unsigned long lastButtonMs = 0;
+        static volatile unsigned long btnPressStartMs = 0;
+        static volatile bool btnIsHeld = false;
+        static volatile bool btnWasReleased = false;
+        static bool btnLongPressHandled = false;
 
         // LED blink tracking
         static unsigned long lastBlinkMs = 0;
@@ -361,16 +378,106 @@
           }
         }
 
+/* ======================= DEEP SLEEP ======================= */
+
+/**
+ * Gracefully shut down peripherals and enter ESP32-S3 deep sleep.
+ * Wake-up sources: GPIO0 (BOOT) or GPIO4 (external sleep btn) via ext1.
+ * On wake, the chip resets and setup() runs again.
+ */
+static void enterDeepSleep() {
+  Serial.println("[SLEEP] Entering deep sleep...");
+
+  // Visual feedback: purple fade-out
+  for (int b = 80; b >= 0; b -= 4) {
+    FastLED.setBrightness(b);
+    setAllLEDs(CRGB::Purple);
+    delay(30);
+  }
+  setAllLEDs(CRGB::Black);
+
+  // Disable speaker PA to save power
+  Set_EXIO(EXIO_PA_EN, 0);
+
+  // Disconnect network
+  webSocket.disconnect();
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+
+  // ESP32-S3 uses ext1 (ext0 not available on S3)
+  // Wake when GPIO0 OR GPIO4 is pulled LOW (either button press).
+  //
+  // CRITICAL: the pinMode() INPUT_PULLUP is dropped once deep sleep starts.
+  // The wake pins must be held HIGH by the RTC pull-ups, otherwise a pin with
+  // no external pull-up (GPIO4 = bare button to GND) floats LOW and wakes the
+  // chip the instant it sleeps. Enable RTC pull-up / disable pull-down on each.
+  rtc_gpio_pullup_en(GPIO_NUM_0);
+  rtc_gpio_pulldown_dis(GPIO_NUM_0);
+  rtc_gpio_pullup_en(GPIO_NUM_4);
+  rtc_gpio_pulldown_dis(GPIO_NUM_4);
+
+  esp_sleep_enable_ext1_wakeup(WAKEUP_MASK, ESP_EXT1_WAKEUP_ANY_LOW);
+
+  Serial.println("[SLEEP] Goodnight!");
+  Serial.flush();
+  delay(100);
+
+  esp_deep_sleep_start();
+  // Never reached — chip resets on wake
+}
+
 /* ======================= BUTTON HANDLING ======================= */
 
+/**
+ * GPIO0 ISR — tracks press (FALLING) and release (RISING) for
+ * long-press detection. Attached with CHANGE mode.
+ */
 static void IRAM_ATTR buttonISR() {
   unsigned long now = millis();
-  if (now - lastButtonMs >= DEBOUNCE_MS) {
-    lastButtonMs = now;
-    buttonFlag = true;
+  if (now - lastButtonMs < DEBOUNCE_MS) return;
+  lastButtonMs = now;
+
+  if (digitalRead(BUTTON_PIN) == LOW) {
+    // Button pressed down
+    btnPressStartMs = now;
+    btnIsHeld = true;
+    btnWasReleased = false;
+    btnLongPressHandled = false;
+  } else {
+    // Button released
+    if (btnIsHeld) {
+      btnIsHeld = false;
+      btnWasReleased = true;
+    }
   }
 }
 
+/**
+ * Poll GPIO0 state each loop() tick:
+ *  - Held >= 3s → enter deep sleep
+ *  - Released before 3s → set buttonFlag (PTT)
+ */
+static void handleGPIO0Button() {
+  // Long-press detection while button is physically held
+  if (btnIsHeld && !btnLongPressHandled) {
+    if (millis() - btnPressStartMs >= DEEP_SLEEP_LONG_PRESS_MS) {
+      btnLongPressHandled = true;
+      btnIsHeld = false;
+      enterDeepSleep();  // never returns
+    }
+  }
+
+  // Short-press: released before threshold
+  if (btnWasReleased && !btnLongPressHandled) {
+    btnWasReleased = false;
+    buttonFlag = true;  // trigger PTT via handleButton()
+  }
+}
+
+/**
+ * Consume PTT trigger (set by GPIO0 short-press, KEY2, EXIO12)
+ * and start the listening cycle.
+ */
 static void handleButton() {
   if (!buttonFlag) return;
   buttonFlag = false;
@@ -1011,6 +1118,26 @@ static void handleButton() {
               }
             }
 
+            // IO3 → External Push-to-Talk button (direct GPIO)
+            if (digitalRead(EXT_PTT_PIN) == LOW) {
+              vTaskDelay(pdMS_TO_TICKS(10));  // debounce
+              if (digitalRead(EXT_PTT_PIN) == LOW) {
+                buttonFlag = true;
+                while (digitalRead(EXT_PTT_PIN) == LOW) vTaskDelay(pdMS_TO_TICKS(50));
+              }
+            }
+
+            // IO4 → External Deep Sleep button (direct GPIO)
+            if (digitalRead(EXT_SLEEP_PIN) == LOW) {
+              vTaskDelay(pdMS_TO_TICKS(10));  // debounce
+              if (digitalRead(EXT_SLEEP_PIN) == LOW) {
+                Serial.println("[BTN] IO4 sleep button -> DEEP SLEEP");
+                // Wait for button release before sleeping
+                while (digitalRead(EXT_SLEEP_PIN) == LOW) vTaskDelay(pdMS_TO_TICKS(50));
+                enterDeepSleep();  // never returns
+              }
+            }
+
             vTaskDelay(pdMS_TO_TICKS(50));
           }
         }
@@ -1033,8 +1160,18 @@ static void handleButton() {
           Serial.println("  Robot Voice Assistant v2 — Waveshare");
           Serial.println("========================================\n");
 
-          // --- BOOT button (GPIO0) ---
-          pinMode(BUTTON_PIN, INPUT_PULLUP);
+          // Detect wake-up reason (informational)
+          esp_sleep_wakeup_cause_t wakeReason = esp_sleep_get_wakeup_cause();
+          if (wakeReason == ESP_SLEEP_WAKEUP_EXT1) {
+            Serial.println("[BOOT] Woke from deep sleep via button!");
+          } else {
+            Serial.println("[BOOT] Normal power-on boot");
+          }
+
+          // --- Buttons (direct GPIO, active LOW) ---
+          pinMode(BUTTON_PIN, INPUT_PULLUP);   // GPIO0 — BOOT (PTT + long-press sleep)
+          pinMode(EXT_PTT_PIN, INPUT_PULLUP);   // IO3  — External PTT
+          pinMode(EXT_SLEEP_PIN, INPUT_PULLUP); // IO4  — External sleep + wake
 
           setState(STATE_SETUP);
 
@@ -1129,7 +1266,7 @@ static void handleButton() {
           connectWebSocket();
 
           // --- BOOT button interrupt ---
-          attachInterrupt(digitalPinToInterrupt(BUTTON_PIN), buttonISR, FALLING);
+          attachInterrupt(digitalPinToInterrupt(BUTTON_PIN), buttonISR, CHANGE);
 
           // --- FreeRTOS Tasks ---
           xTaskCreatePinnedToCore(taskNetwork,    "net",  TASK_NET_STACK, NULL, TASK_NET_PRIO, &taskNetHandle, 0);
@@ -1155,7 +1292,8 @@ static void handleButton() {
 
         void loop() {
           updateLEDs();
-          handleButton();
+          handleGPIO0Button();  // long-press detection + short-press → PTT flag
+          handleButton();       // consume PTT flag from any source
 
           // Periodic heap monitoring
           static unsigned long lastHeapLog = 0;
