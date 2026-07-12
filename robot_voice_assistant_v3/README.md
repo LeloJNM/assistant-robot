@@ -8,6 +8,22 @@ Firmware de assistente de voz para a **Waveshare ESP32-S3-AUDIO-Board v1.1** (N1
 
 ---
 
+## 🧭 Onde a v3 se encaixa
+
+Existem 4 versões de firmware neste repo (ver `../prd.md` e `../IMPLEMENTATION_CHECKLIST.md`):
+
+| Versão | O que é | Backend? |
+|---|---|---|
+| **v2** (`../robot_voice_assistant_v2/`) | Thin client WebSocket (STT/LLM/TTS no servidor) | sim |
+| **v3** (esta pasta) | **MVP serverless** — ESP fala direto com a OpenAI | **não** |
+| **v4** (`../robot_voice_assistant_v4/`) | Thin client do **servidor greenfield** (pipeline 100% OpenAI + config por device, RAG, guardrails, app) | sim (`../server/`) |
+
+A **v3 é o protótipo mais simples de rodar** (sem hospedar nada), ótimo para validar hardware e
+o fluxo de voz. Para RAG, moderação centralizada e o app de configuração, o caminho é a **v4 +
+servidor** — a v3 não substitui esse trajeto, é o atalho de MVP.
+
+---
+
 ## 🔀 O que muda em relação à v2
 
 | | v2 (thin client) | v3 (serverless MVP) |
