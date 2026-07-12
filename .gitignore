@@ -3,3 +3,10 @@ AudioDevBoardDatasheet/
 # Credenciais locais do firmware (nunca commitar) — ver secrets.h.example
 secrets.h
 **/secrets.h
+
+# Servidor greenfield (Python)
+server/.env
+server/.venv/
+server/data/
+**/__pycache__/
+*.pyc

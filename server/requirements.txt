@@ -1,0 +1,10 @@
+# Servidor greenfield — pipeline 100% OpenAI (STT → moderação → contexto/RAG → LLM → TTS)
+fastapi>=0.115
+uvicorn[standard]>=0.30
+openai>=1.50
+pydantic>=2.7
+pydantic-settings>=2.3
+PyJWT>=2.8
+numpy>=1.26
+scipy>=1.13
+python-multipart>=0.0.9
