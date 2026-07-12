@@ -1,0 +1,248 @@
+# 🤖 Robot Voice Assistant — ESP32-S3 (v3 · MVP serverless)
+
+Firmware de assistente de voz para a **Waveshare ESP32-S3-AUDIO-Board v1.1** (N16R8 — 16 MB Flash, 8 MB PSRAM) que fala **direto com a nuvem da OpenAI, sem servidor intermediário**. O próprio ESP32 executa o pipeline **STT → LLM → TTS** chamando três endpoints HTTPS da OpenAI.
+
+> Diferente da v2 (thin client + servidor via WebSocket), na **v3 toda a orquestração roda no firmware**. Não há backend para hospedar, autenticar ou manter.
+
+**⚠️ MVP / dívida aceita:** a `OPENAI_API_KEY` é compilada no binário (extraível do flash). É um protótipo. RAG, guardrails e app de configuração ficam de fora (dependem de backend — ver o `prd.md` na raiz).
+
+---
+
+## 🔀 O que muda em relação à v2
+
+| | v2 (thin client) | v3 (serverless MVP) |
+|---|---|---|
+| Inteligência (STT/LLM/TTS) | no **servidor** | **no firmware**, direto na OpenAI |
+| Transporte | WebSocket + JWT | 3× **HTTPS** para `api.openai.com` |
+| Backend necessário | sim | **não** |
+| Áudio de resposta | PCM16 16 kHz (servidor transcodifica) | PCM 24 kHz da OpenAI, **downsample 24k→16k no device** |
+| Config de credenciais | `#define` no `.ino` | **`secrets.h`** (gitignored) |
+| Persona / voz / modelos | no servidor | **`#define` no firmware** |
+
+**Inalterado da v2:** todo o hardware/áudio (ES8311, ES7210, I2S @ 16 kHz), captura por VAD, fila do alto-falante, botões, LEDs, controle de volume e deep sleep.
+
+---
+
+## ✨ Funcionalidades
+
+- 🎙️ Captura via **ES7210** ADC (I2S TDM estéreo, 16 kHz, 16-bit) — downmix L+R → mono
+- ☁️ Pipeline **100% na OpenAI, direto do ESP32**: transcrição → resposta → fala
+- 🗣️ **Streaming por frase** — a resposta é fatiada em frases; a 1ª começa a tocar enquanto as próximas ainda estão em TTS
+- 🧠 **Contexto multi-turn** — mantém as últimas trocas em RAM (limpo no reboot/deep-sleep)
+- 🔉 **Reamostragem 24 kHz → 16 kHz** on-device (polifase 3:2) para o pipeline de áudio existente
+- 🔇 VAD local — auto-stop após silêncio
+- 🔄 Máquina de estados com feedback visual (**5× WS2812B** via FastLED) e sonoro (beep)
+- ⚡ FreeRTOS multi-task (pipeline, microfone, alto-falante, botões)
+- 🔘 Push-to-talk via **BOOT (GPIO0)**, **KEY2** (TCA9555) e **botão externo** (GPIO3)
+- 🔊 Volume por software (**KEY1**/**KEY3**) com barra de LEDs
+- 😴 **Deep sleep** — long-press (3s) no BOOT ou botão externo (GPIO4)
+- 🔐 Credenciais em **`secrets.h`** fora do git
+
+---
+
+## 🏗️ Arquitetura
+
+Um único barramento I2S (`I2SClass i2s`) em modo estéreo é compartilhado entre o ES7210 (mic) e o ES8311 (speaker) — nunca usados ao mesmo tempo (sem barge-in).
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│                            ESP32-S3 (Waveshare)                           │
+│                                                                           │
+│  ┌──────────────┐  downmix   ┌──────────────────────────────────────┐    │
+│  │ Task Mic     │ L+R→mono   │           Task Pipeline               │    │
+│  │ (ES7210 TDM) │──PSRAM────▶│  recordingReady →                     │    │
+│  │ Core 1 P3    │  buffer    │   1) monta WAV (PSRAM)                │    │
+│  └──────────────┘            │   2) POST /v1/audio/transcriptions ───┼──▶ │
+│                              │   3) POST /v1/chat/completions ───────┼──▶ OpenAI
+│                              │   4) por frase: POST /v1/audio/speech ┼──▶ │
+│                              │      (pcm 24k) → downsample 24k→16k   │    │
+│                              │   Core 0 · Prio 4                      │    │
+│                              └───────────────┬──────────────────────┘    │
+│                                              │ fila (48 blocos ~96 KB)    │
+│                              ┌───────────────▼──────────────────────┐    │
+│                              │        Task Speaker (ES8311)          │    │
+│                              │  mono → estéreo → i2s.write()         │    │
+│                              │  Core 1 · Prio 5                      │    │
+│                              └──────────────────────────────────────┘    │
+│                                                                           │
+│  ┌─────────────────────────────────────────────────────────────────┐    │
+│  │ Task Botões (Core 0, P3) — TCA9555 KEY1/2/3 + GPIO3 + GPIO4      │    │
+│  └─────────────────────────────────────────────────────────────────┘    │
+└───────────────────────────────────────────────────────────────────────────┘
+```
+
+**Fluxo de uma interação:**
+
+```
+[PTT] → beep → grava (VAD) → WAV em PSRAM
+  │
+  ├─ 1) STT   POST /v1/audio/transcriptions  (multipart WAV)  → texto
+  ├─ 2) LLM   POST /v1/chat/completions       (persona+histórico) → resposta
+  └─ 3) TTS   POST /v1/audio/speech (response_format: pcm)     → áudio 24 kHz
+              ↳ fatiado por frase: a 1ª toca enquanto a 2ª ainda baixa
+              ↳ downsample 24k→16k → fila → alto-falante
+  → volta a IDLE quando a fila drena
+```
+
+> **Uma conexão TLS por vez** (STT, LLM e cada frase de TTS abrem/fecham em série). O overlap com a reprodução vem da **fila do alto-falante**, não de sockets concorrentes.
+
+---
+
+## 🚦 Máquina de Estados
+
+| Estado | LEDs (5× WS2812B) | Descrição |
+|---|---|---|
+| **Setup** | Verde escuro piscando | Alocação, áudio, WiFi |
+| **Idle** | Verde sólido | Pronto — aguardando PTT |
+| **Listening** | Azul sólido | Gravando (VAD ativo) |
+| **Processing** | Laranja piscando | STT → LLM na OpenAI |
+| **Responding** | Verde-ciano sólido | Tocando a resposta (TTS) |
+| **Erro** | Vermelho piscando | Falha de WiFi/áudio |
+| **Erro fatal** | Vermelho sólido | PSRAM/fila não alocada (reset) |
+
+Boot em **4 estágios** (LEDs 1→4): memória → áudio → WiFi → tasks, terminando com flash verde de "pronto". (A v2 tinha um 5º estágio de autenticação — removido, pois não há servidor.)
+
+---
+
+## ⚙️ Configuração
+
+### 1. Credenciais — `secrets.h` (gitignored)
+
+Copie o modelo e preencha:
+
+```bash
+cp robot_voice_assistant_v3/secrets.h.example robot_voice_assistant_v3/secrets.h
+```
+
+```cpp
+// secrets.h — NÃO commitar (está no .gitignore)
+#define WIFI_SSID       "SEU_WIFI"
+#define WIFI_PASSWORD   "SUA_SENHA"
+#define OPENAI_API_KEY  "sk-proj-..."
+```
+
+> 🔐 **Segurança:** `secrets.h` mantém a chave **fora do git**, mas ela ainda é **compilada no binário** (extraível do flash). Para um `.env` de verdade — chave fora até do binário — veja [Chave em runtime](#-chave-em-runtime-opcional). Se a chave já vazou por algum canal, **rotacione-a** em platform.openai.com.
+
+### 2. Persona, voz e modelos (`#define` no `.ino`)
+
+No topo de `robot_voice_assistant_v3.ino`:
+
+```cpp
+#define STT_MODEL   "gpt-4o-transcribe"   // transcrição
+#define LLM_MODEL   "gpt-4o-mini"         // resposta
+#define TTS_MODEL   "gpt-4o-mini-tts"     // fala
+#define TTS_VOICE   "coral"               // alloy | echo | fable | nova | shimmer | coral | ...
+#define STT_LANGUAGE "pt"                 // ISO-639-1 (melhora a precisão)
+
+#define SYSTEM_PROMPT "Você é o Tuti, um robô-tutor amigável..."   // persona
+#define HISTORY_MAX_TURNS 6               // trocas guardadas em RAM
+```
+
+Configuração atual (padrão do MVP): **voz Coral**, **STT `gpt-4o-transcribe` + LLM `gpt-4o-mini` + TTS `gpt-4o-mini-tts`** (perfil "misto"), persona **Tuti** (tutor maker infantil).
+
+---
+
+## 📦 Dependências
+
+| Biblioteca | Versão | Uso |
+|---|---|---|
+| [ESP32 Arduino Core](https://github.com/espressif/arduino-esp32) | 3.x | Board support + `ESP_I2S.h` + `HTTPClient` + `WiFiClientSecure` |
+| [ArduinoJson](https://arduinojson.org/) | 7.x | Monta/parseia os JSON da OpenAI |
+| [FastLED](https://github.com/FastLED/FastLED) | — | LEDs WS2812B |
+
+> A v3 **não usa `arduinoWebSockets`** (removida) — usa `HTTPClient`, que já vem no core.
+
+Drivers próprios inclusos no diretório do sketch (idênticos à v2): `es8311.*`, `es7210.*`, `TCA9555.*`, `TCA9555PWR.*`, `I2C_Driver.*`.
+
+---
+
+## 🚀 Instalação
+
+### Configuração da Board (Arduino IDE — Tools)
+
+| Opção | Valor |
+|---|---|
+| Board | `ESP32S3 Dev Module` |
+| USB CDC On Boot | `Enabled` |
+| Flash Size | `16MB (128Mb)` |
+| PSRAM | `OPI PSRAM` |
+| Partition Scheme | `8M with spiffs` |
+| Upload Speed | `921600` |
+
+### Via Arduino CLI
+
+```bash
+arduino-cli core install esp32:esp32
+arduino-cli lib install "ArduinoJson"
+arduino-cli lib install "FastLED"
+
+# Compilar (garanta que secrets.h existe)
+arduino-cli compile \
+  --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi \
+  robot_voice_assistant_v3/
+
+# Upload
+arduino-cli upload \
+  --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi \
+  --port /dev/ttyUSB0 robot_voice_assistant_v3/
+
+arduino-cli monitor --port /dev/ttyUSB0 --config baudrate=115200
+```
+
+---
+
+## ✅ Verificação
+
+**1. Contratos da OpenAI (antes de flashar)** — valida os 3 endpoints via `curl`, reproduzindo as mesmas requisições do firmware:
+
+```bash
+export OPENAI_API_KEY=sk-proj-...
+./scripts/openai_smoke.sh            # gera um WAV de teste
+./scripts/openai_smoke.sh fala.wav   # ou use seu próprio WAV 16 kHz mono
+```
+(o script está no scratchpad da sessão; copie para o repo se quiser versioná-lo)
+
+**2. End-to-end no hardware** — flashe, abra o serial a 115200, aperte PTT, faça uma pergunta e confira:
+- os logs de estágio `[STT] → [LLM] → [TTS]` e o texto transcrito;
+- a **1ª frase começa a tocar antes** de a última terminar o TTS;
+- uma **pergunta de follow-up** usa o contexto (multi-turn);
+- o áudio sai **sem alteração de pitch** (downsample correto).
+
+---
+
+## 💰 Custo estimado (OpenAI)
+
+Por interação ≈ **US$ 0,007–0,012** (dominado por STT + TTS). Uso leve (~30/dia) ≈ US$ 9/mês; sala movimentada (~200/dia) ≈ US$ 60/mês. O uso da OpenAI **não muda** entre "com servidor" e "sem servidor" — a v3 só elimina o custo/gestão de hospedagem. Confira sempre o preço vigente em developers.openai.com.
+
+---
+
+## 🔑 Chave em runtime (opcional)
+
+Para tirar a chave também do binário (um `.env` real), duas opções — **não implementadas no MVP**:
+
+- **LittleFS**: grave um `/env` no sistema de arquivos e leia no boot. A chave vive numa partição de dados, separada do código.
+- **NVS / `Preferences`**: provisione a chave uma vez (via comando serial) e leia da NVS. Trocar a chave não exige recompilar.
+
+Ambas exigem um passo de provisionamento. Para o MVP, o `secrets.h` gitignored é o suficiente.
+
+---
+
+## 📁 Estrutura
+
+```
+robot_voice_assistant_v3/
+├── README.md
+├── robot_voice_assistant_v3.ino     # Sketch principal (pipeline OpenAI direto)
+├── secrets.h.example                # Modelo de credenciais (commitado)
+├── secrets.h                        # Credenciais reais (gitignored)
+├── es8311.cpp/h, es8311_reg.h       # Codec DAC (speaker)
+├── es7210.cpp/h, es7210_reg.h       # ADC de microfone
+├── TCA9555.cpp/h, TCA9555PWR.cpp/h  # Expansor de GPIO
+└── I2C_Driver.cpp/h                 # Helpers de I2C
+```
+
+---
+
+## 📄 Licença
+
+Uso privado.

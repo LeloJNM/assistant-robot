@@ -1,1 +1,5 @@
 AudioDevBoardDatasheet/
+
+# Credenciais locais do firmware (nunca commitar) — ver secrets.h.example
+secrets.h
+**/secrets.h
