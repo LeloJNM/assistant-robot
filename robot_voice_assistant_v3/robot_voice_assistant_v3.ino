@@ -42,6 +42,19 @@
 #include "es7210.h"
 #include "TCA9555PWR.h"
 
+// Definido aqui no topo (antes de qualquer função) porque o Arduino IDE
+// gera automaticamente protótipos das funções e os insere logo após os
+// includes; se o struct fosse declarado só mais abaixo, o protótipo de
+// downsample24to16(Resampler*, ...) apareceria antes do tipo existir.
+// Decimação exata 3:2 por polifase (a cada 3 amostras de entrada, 2 de saída):
+//   y0 = x0 ; y1 = (x1 + x2) / 2  (posição 1.5)
+// A "carry" mantém 0..2 amostras que sobram entre blocos, garantindo fase
+// contínua sem depender do alinhamento dos chunks de rede.
+struct Resampler {
+  int16_t carry[2];
+  int     carryLen;
+};
+
 /* ======================= CONFIGURATION ======================= */
 
 // --- Secrets (WiFi + OpenAI key) ---
@@ -57,10 +70,10 @@
 #define LLM_URL            "https://" OPENAI_HOST "/v1/chat/completions"
 #define TTS_URL            "https://" OPENAI_HOST "/v1/audio/speech"
 
-#define STT_MODEL          "gpt-4o-transcribe"   // ou "whisper-1"
+#define STT_MODEL          "gpt-4o-mini-transcribe" // ou "gpt-4o-transcribe" / "whisper-1"
 #define STT_LANGUAGE       "pt"                   // ISO-639-1 (melhora precisão)
-#define LLM_MODEL          "gpt-4o-mini"
-#define LLM_TEMPERATURE    0.6
+#define LLM_MODEL          "gpt-5-mini"           // reasoning model: NÃO aceita "temperature"
+#define LLM_REASONING      "minimal"              // minimal|low|medium|high — "minimal" = baixa latência p/ voz
 #define TTS_MODEL          "gpt-4o-mini-tts"
 #define TTS_VOICE          "coral"
 
@@ -590,7 +603,9 @@ static String sttTranscribe(const uint8_t* wav, size_t wavLen) {
 static String llmComplete() {
   JsonDocument req;
   req["model"] = LLM_MODEL;
-  req["temperature"] = LLM_TEMPERATURE;
+  // gpt-5-mini é reasoning model: rejeita "temperature". Controlamos o custo/latência
+  // via reasoning_effort ("minimal" = quase sem tokens de raciocínio, resposta rápida).
+  req["reasoning_effort"] = LLM_REASONING;
   JsonArray msgs = req["messages"].to<JsonArray>();
 
   JsonObject sys = msgs.add<JsonObject>();
@@ -636,15 +651,7 @@ static String llmComplete() {
 
 /* ======================= RESAMPLER 24k -> 16k ======================= */
 
-// Decimação exata 3:2 por polifase (a cada 3 amostras de entrada, 2 de saída):
-//   y0 = x0 ; y1 = (x1 + x2) / 2  (posição 1.5)
-// A "carry" mantém 0..2 amostras que sobram entre blocos, garantindo fase
-// contínua sem depender do alinhamento dos chunks de rede.
-struct Resampler {
-  int16_t carry[2];
-  int     carryLen;
-};
-
+// (struct Resampler está definido no topo do arquivo — ver comentário lá.)
 static size_t downsample24to16(Resampler* r, const int16_t* in, size_t n,
                                int16_t* out, size_t outCap) {
   size_t total  = (size_t)r->carryLen + n;
