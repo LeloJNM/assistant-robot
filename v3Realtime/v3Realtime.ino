@@ -33,6 +33,7 @@
  */
 
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <ArduinoJson.h>
 #include "ESP_I2S.h"
 #include <math.h>
@@ -40,16 +41,22 @@
 #include <Wire.h>
 #include <FastLED.h>
 #include "esp_sleep.h"
+#include "esp_heap_caps.h"
+#include "freertos/queue.h"
 #include "driver/rtc_io.h"
 #include "es8311.h"
 #include "es7210.h"
 #include "TCA9555PWR.h"
 #include "mbedtls/base64.h"
+#include "lwip/dns.h"
 
 // Tamanho máximo de um frame WS (RX/TX). Precisa caber o maior delta de áudio
 // (JSON + base64). Definido ANTES do include da lib para valer no build.
 #ifndef WEBSOCKETS_MAX_DATA_SIZE
-#define WEBSOCKETS_MAX_DATA_SIZE (24 * 1024)
+// A GA manda os deltas de áudio (base64) em frames grandes (podem passar de
+// 100KB). O buffer de RX é alocado via malloc() -> roteado p/ PSRAM em setup
+// (heap_caps_malloc_extmem_enable). Limite alto p/ caber o maior delta.
+#define WEBSOCKETS_MAX_DATA_SIZE (256 * 1024)
 #endif
 #include <WebSocketsClient.h>
 
@@ -137,7 +144,7 @@
 // Buffers de (de)codificação base64. Estáticos em RAM interna.
 //   rtDecodeBuf: recebe o PCM de um response.audio.delta (decoded ~ 3/4 do base64).
 //   rtTxBuf: monta o frame input_audio_buffer.append (envelope + base64 do mic).
-#define RT_DECODE_CAP      (18 * 1024)
+#define RT_DECODE_CAP      (256 * 1024)  // PCM decodificado de 1 delta (base64 ~4/3). PSRAM.
 #define RT_TX_CAP          (10 * 1024)
 
 // --- Speaker buffer ---
@@ -239,9 +246,10 @@ typedef struct {
   uint16_t samples;
 } MicChunk_t;
 
-// Buffers base64 (RAM interna, fora da stack das tasks).
-static uint8_t rtDecodeBuf[RT_DECODE_CAP];
-static char    rtTxBuf[RT_TX_CAP];
+// Buffers base64 alocados em PSRAM no setup (NÃO em RAM interna — a interna é
+// escassa e disputada por spkQueue ~98KB + WiFi/TLS/WS). Usados só em taskRealtime.
+static uint8_t* rtDecodeBuf = NULL;
+static char*    rtTxBuf     = NULL;
 
 /* ===================== BEEP GENERATOR ===================== */
 
@@ -418,6 +426,49 @@ static void handleGPIO0Button() {
   }
 }
 
+// Diagnóstico: testa TLS + auth para o OpenAI de forma isolada (fora da lib WS).
+// Mostra se o problema é rede/TLS, chave de API, ou só a camada WebSocket.
+static void probeOpenAI() {
+  // 1) Info de rede
+  Serial.printf("[PROBE] IP=%s GW=%s DNS1=%s DNS2=%s\n",
+                WiFi.localIP().toString().c_str(),
+                WiFi.gatewayIP().toString().c_str(),
+                WiFi.dnsIP(0).toString().c_str(),
+                WiFi.dnsIP(1).toString().c_str());
+
+  // 2) DNS: resolver o hostname isoladamente
+  IPAddress ip;
+  Serial.println("[PROBE] DNS resolve api.openai.com ...");
+  unsigned long t0 = millis();
+  if (!WiFi.hostByName("api.openai.com", ip)) {
+    Serial.printf("[PROBE] DNS FAILED after %lums -> problema de DNS/rede\n", millis() - t0);
+    return;
+  }
+  Serial.printf("[PROBE] DNS OK (%lums): %s\n", millis() - t0, ip.toString().c_str());
+
+  // 3) TLS
+  WiFiClientSecure c;
+  c.setInsecure();
+  c.setTimeout(8000);
+  Serial.println("[PROBE] TLS connect :443 (SNI por hostname) ...");
+  t0 = millis();
+  if (!c.connect("api.openai.com", 443)) {
+    Serial.printf("[PROBE] TLS connect FAILED after %lums (443 bloqueada/sem internet/TLS)\n", millis() - t0);
+    return;
+  }
+  Serial.printf("[PROBE] TLS OK (%lums). GET /v1/models ...\n", millis() - t0);
+  c.print("GET /v1/models HTTP/1.1\r\n"
+          "Host: api.openai.com\r\n"
+          "Authorization: Bearer " OPENAI_API_KEY "\r\n"
+          "Connection: close\r\n\r\n");
+  t0 = millis();
+  while (c.connected() && !c.available() && millis() - t0 < 8000) delay(10);
+  String status = c.readStringUntil('\n');
+  status.trim();
+  Serial.printf("[PROBE] HTTP status: %s\n", status.c_str());
+  c.stop();
+}
+
 // PTT no Realtime não "inicia" a escuta (o server_vad já ouve continuamente).
 // Ele serve para: (RESPONDING) interromper o robô [barge-in]; (senão) mutar/
 // desmutar o mic->WS. A ação de WS é feita por taskRealtime (thread safety).
@@ -425,7 +476,14 @@ static void handleButton() {
   if (!buttonFlag) return;
   buttonFlag = false;
 
-  if (!netReady || !wsConnected) return;
+  Serial.printf("[BTN] Press registered (net=%d ws=%d state=%s mic=%d)\n",
+                (int)netReady, (int)wsConnected, stateNames[currentState],
+                (int)micStreamingEnabled);
+
+  if (!netReady || !wsConnected) {
+    Serial.println("[BTN] Ignored: WiFi/WebSocket not connected yet");
+    return;
+  }
 
   if (currentState == STATE_RESPONDING) {
     Serial.println("[BTN] Barge-in requested");
@@ -452,6 +510,14 @@ static bool connectWiFi() {
 
   if (WiFi.status() == WL_CONNECTED) {
     Serial.printf("[WIFI] Connected! IP: %s\n", WiFi.localIP().toString().c_str());
+    // Este roteador entrega apenas DNS IPv6 (resolve para 0.0.0.0 no ESP32).
+    // Força DNS IPv4 público via lwIP, mantendo o IP via DHCP.
+    ip_addr_t d0, d1;
+    IP_ADDR4(&d0, 8, 8, 8, 8);
+    IP_ADDR4(&d1, 1, 1, 1, 1);
+    dns_setserver(0, &d0);
+    dns_setserver(1, &d1);
+    Serial.println("[WIFI] DNS forcado para 8.8.8.8 / 1.1.1.1 (IPv4)");
     return true;
   }
   Serial.println("[WIFI] Connection FAILED!");
@@ -516,38 +582,107 @@ static inline bool eqStr(const char* s, size_t n, const char* lit) {
 // Configura a sessão logo após o handshake. Áudio pcm16 nos dois sentidos,
 // server_vad para segmentar o turno do usuário automaticamente.
 static void sendSessionUpdate() {
+  // Schema GA (nao-beta): session.type="realtime", audio aninhado em
+  // session.audio.input/output, format como objeto {type:"audio/pcm",rate},
+  // e output_modalities no lugar de modalities.
   JsonDocument doc;
   doc["type"] = "session.update";
   JsonObject s = doc["session"].to<JsonObject>();
-  s["instructions"]        = SYSTEM_PROMPT;
-  s["voice"]               = REALTIME_VOICE;
-  s["input_audio_format"]  = "pcm16";
-  s["output_audio_format"] = "pcm16";
-  JsonObject td = s["turn_detection"].to<JsonObject>();
-  td["type"] = "server_vad";
-  JsonArray mods = s["modalities"].to<JsonArray>();
+  s["type"]         = "realtime";
+  s["instructions"] = SYSTEM_PROMPT;
+  JsonArray mods = s["output_modalities"].to<JsonArray>();
   mods.add("audio");
-  mods.add("text");
+
+  JsonObject audio = s["audio"].to<JsonObject>();
+
+  // Formato G.711 mu-law 8kHz (audio/pcmu): frames ~6x menores que PCM 24kHz,
+  // que a arduinoWebSockets não conseguia receber. Conversão 3:1 em software
+  // (mic 24k->8k / playback 8k->24k) porque os codecs ficam a 24kHz.
+  JsonObject in = audio["input"].to<JsonObject>();
+  JsonObject inFmt = in["format"].to<JsonObject>();
+  inFmt["type"] = "audio/pcmu";
+  JsonObject td = in["turn_detection"].to<JsonObject>();
+  td["type"] = "server_vad";
+
+  JsonObject outp = audio["output"].to<JsonObject>();
+  JsonObject outFmt = outp["format"].to<JsonObject>();
+  outFmt["type"] = "audio/pcmu";
+  outp["voice"] = REALTIME_VOICE;
 
   String out;
   serializeJson(doc, out);
   ws.sendTXT(out);
-  Serial.println("[WS] session.update sent");
+  Serial.println("[WS] session.update sent (GA schema)");
 }
 
-// Envia um chunk de mic como input_audio_buffer.append. Monta o frame no
-// rtTxBuf estático (sem heap churn) e faz base64 com mbedTLS.
+/* ============ G.711 mu-law + resample 24kHz <-> 8kHz (3:1) ============ */
+
+// PCM16 -> mu-law (1 byte). G.711 padrão.
+static inline uint8_t pcm_to_ulaw(int16_t pcm) {
+  const int16_t CLIP = 32635;
+  int sign = (pcm >> 8) & 0x80;
+  int32_t s = pcm;
+  if (sign) s = -s;
+  if (s > CLIP) s = CLIP;
+  s += 0x84;  // BIAS
+  int exponent = 7;
+  for (int32_t mask = 0x4000; (s & mask) == 0 && exponent > 0; exponent--, mask >>= 1) {}
+  int mantissa = (s >> (exponent + 3)) & 0x0F;
+  return (uint8_t)~(sign | (exponent << 4) | mantissa);
+}
+
+// mu-law (1 byte) -> PCM16. G.711 padrão.
+static inline int16_t ulaw_to_pcm(uint8_t u) {
+  u = ~u;
+  int sign = u & 0x80;
+  int exponent = (u >> 4) & 0x07;
+  int mantissa = u & 0x0F;
+  int32_t s = ((mantissa << 3) + 0x84) << exponent;
+  return (int16_t)(sign ? (0x84 - s) : (s - 0x84));
+}
+
+// Estado de continuidade do upsampler (última amostra 8kHz do delta anterior).
+static int16_t g_upPrev = 0;
+
+// Recebe mu-law 8kHz, expande p/ PCM16 e faz upsample x3 -> 24kHz -> speaker.
+// Interpolação linear entre amostras (leve, evita o "buzz" do sample-and-hold).
+static void ulawUpsampleEnqueue(const uint8_t* ulaw, size_t n) {
+  static int16_t pcm[3 * 256];
+  size_t i = 0;
+  while (i < n) {
+    size_t m = 0, cnt = 0;
+    while (cnt < 256 && i < n) {
+      int16_t cur = ulaw_to_pcm(ulaw[i++]);
+      int32_t d = (int32_t)cur - g_upPrev;
+      pcm[m++] = (int16_t)(g_upPrev + d / 3);
+      pcm[m++] = (int16_t)(g_upPrev + (2 * d) / 3);
+      pcm[m++] = cur;
+      g_upPrev = cur;
+      cnt++;
+    }
+    enqueueSamples(pcm, m);
+  }
+}
+
+// Envia um chunk de mic como input_audio_buffer.append: downsample 24k->8k (÷3,
+// média de 3 amostras) -> mu-law -> base64 no rtTxBuf estático.
 static void sendMicAppend(const int16_t* pcm, size_t samples) {
   static const char* pre  = "{\"type\":\"input_audio_buffer.append\",\"audio\":\"";
   const size_t preLen = strlen(pre);
-  const size_t rawBytes = samples * sizeof(int16_t);
+  static uint8_t ulawBuf[RT_MIC_CHUNK_SAMPLES / 3 + 4];
+
+  size_t ulawN = 0;
+  for (size_t i = 0; i + 3 <= samples; i += 3) {
+    int32_t avg = ((int32_t)pcm[i] + pcm[i + 1] + pcm[i + 2]) / 3;
+    ulawBuf[ulawN++] = pcm_to_ulaw((int16_t)avg);
+  }
 
   memcpy(rtTxBuf, pre, preLen);
   size_t b64len = 0;
   int rc = mbedtls_base64_encode((uint8_t*)rtTxBuf + preLen, RT_TX_CAP - preLen - 3,
-                                 &b64len, (const uint8_t*)pcm, rawBytes);
+                                 &b64len, ulawBuf, ulawN);
   if (rc != 0) {
-    Serial.printf("[WS] base64 encode err %d (%d bytes)\n", rc, (int)rawBytes);
+    Serial.printf("[WS] base64 encode err %d (%d bytes)\n", rc, (int)ulawN);
     return;
   }
   size_t pos = preLen + b64len;
@@ -558,8 +693,8 @@ static void sendMicAppend(const int16_t* pcm, size_t samples) {
 
 /* ======================= REALTIME: RECEIVE ======================= */
 
-// response.audio.delta -> base64 decode -> PCM16 -> speaker.
-// ESP32 é little-endian e o PCM é LE, então o cast direto para int16 vale.
+// response.output_audio.delta -> base64 decode -> mu-law 8kHz -> upsample x3
+// -> PCM16 24kHz -> speaker.
 static void handleAudioDelta(const char* json) {
   const char* b64; size_t b64len;
   if (!jsonStr(json, "delta", &b64, &b64len)) return;
@@ -572,7 +707,8 @@ static void handleAudioDelta(const char* json) {
                   rc, (int)b64len, RT_DECODE_CAP);
     return;
   }
-  enqueueSamples((int16_t*)rtDecodeBuf, olen / sizeof(int16_t));
+  // rtDecodeBuf contém `olen` bytes mu-law (8kHz).
+  ulawUpsampleEnqueue(rtDecodeBuf, olen);
 }
 
 // Server VAD detectou início de fala do usuário.
@@ -596,11 +732,19 @@ static void handleSpeechStarted() {
 static void handleResponseDone() {
   flushFillBlock();
   responseComplete = true;
+  g_upPrev = 0;  // zera continuidade do upsampler p/ o próximo turno
 }
 
 static void handleRealtimeEvent(const char* json) {
   const char* t; size_t tl;
   if (!jsonStr(json, "type", &t, &tl)) return;
+
+  // DEBUG: loga o tipo de TODO evento recebido (menos os deltas de áudio, que
+  // são muitos). Remover depois de estabilizar.
+  if (!eqStr(t, tl, "response.audio.delta") &&
+      !eqStr(t, tl, "response.output_audio.delta")) {
+    Serial.printf("[EV] %.*s\n", (int)tl, t);
+  }
 
   if (eqStr(t, tl, "response.audio.delta") ||
       eqStr(t, tl, "response.output_audio.delta")) {
@@ -609,6 +753,8 @@ static void handleRealtimeEvent(const char* json) {
     handleSpeechStarted();
   } else if (eqStr(t, tl, "input_audio_buffer.speech_stopped")) {
     Serial.println("[WS] speech_stopped (server generating response)");
+    // Para o mic imediatamente: nada de append durante a resposta ativa.
+    if (currentState == STATE_LISTENING) setState(STATE_PROCESSING);
   } else if (eqStr(t, tl, "response.audio.done") ||
              eqStr(t, tl, "response.output_audio.done") ||
              eqStr(t, tl, "response.done")) {
@@ -633,14 +779,27 @@ static void onWsEvent(WStype_t type, uint8_t* payload, size_t length) {
       enqueueBeep();  // chime "pronto"
       break;
     case WStype_DISCONNECTED:
-      Serial.println("[WS] Disconnected");
+      Serial.printf("[WS] Disconnected (freeHeap=%d largestInt=%d)\n",
+                    ESP.getFreeHeap(),
+                    (int)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
       wsConnected = false;
+      // Não deixa o estado preso em PROCESSING/RESPONDING se cair no meio.
+      responseComplete = false;
+      firstAudioChunk = true;
+      if (currentState != STATE_IDLE) setState(STATE_IDLE);
       break;
     case WStype_TEXT:
+      if (length > 8192) Serial.printf("[WS] RX text frame %u bytes\n", (unsigned)length);
       handleRealtimeEvent((const char*)payload);
       break;
     case WStype_ERROR:
-      Serial.println("[WS] Transport error");
+      Serial.printf("[WS] Transport error (len=%u)\n", (unsigned)length);
+      break;
+    case WStype_FRAGMENT_TEXT_START:
+    case WStype_FRAGMENT:
+    case WStype_FRAGMENT_FIN:
+      Serial.printf("[WS] FRAGMENT type=%d len=%u (frame > MAX_DATA_SIZE!)\n",
+                    (int)type, (unsigned)length);
       break;
     default:
       break;
@@ -742,14 +901,19 @@ static void taskRealtime(void* param) {
       if (currentState == STATE_RESPONDING) setState(STATE_IDLE);
     }
 
-    if (wsConnected) {
+    // Só envia mic em IDLE/LISTENING. Durante PROCESSING/RESPONDING (servidor
+    // gerando / robô falando) NÃO se envia append — a GA fecha a conexão se
+    // receber áudio de entrada durante uma resposta ativa.
+    bool micTxAllowed = wsConnected &&
+                        (currentState == STATE_IDLE || currentState == STATE_LISTENING);
+    if (micTxAllowed) {
       // Envia todos os chunks de mic pendentes; ws.loop() entre eles mantém RX vivo.
       while (xQueueReceive(micQueue, &chunk, 0) == pdTRUE) {
         sendMicAppend(chunk.pcm, chunk.samples);
         ws.loop();
       }
     } else {
-      xQueueReset(micQueue);  // descarta backlog enquanto desconectado
+      xQueueReset(micQueue);  // descarta backlog (desconectado ou resposta ativa)
     }
 
     vTaskDelay(pdMS_TO_TICKS(2));
@@ -770,9 +934,12 @@ static void taskMicrophone(void* param) {
   acc.samples = 0;
 
   for (;;) {
+    // Meia-duplex: captura só em IDLE/LISTENING. Assim que o servidor começa a
+    // gerar (PROCESSING) ou o robô fala (RESPONDING), o mic para — evita enviar
+    // input_audio_buffer.append durante uma resposta ativa (a GA fecha a conexão)
+    // e evita o auto-eco do próprio TTS.
     bool streaming = wsConnected && micStreamingEnabled &&
-                     currentState != STATE_RESPONDING &&
-                     currentState != STATE_SETUP;
+                     (currentState == STATE_IDLE || currentState == STATE_LISTENING);
     if (!streaming) {
       acc.samples = 0;  // não acumula fala velha entre turnos
       vTaskDelay(pdMS_TO_TICKS(20));
@@ -925,20 +1092,63 @@ void setup() {
 
   setState(STATE_SETUP);
 
-  // ====== STAGE 1/4: Queues ======
-  showBootStage(CRGB(255, 100, 0), 1);
-  Serial.println("[BOOT] Stage 1/4: Creating queues...");
+  // Roteia alocações grandes (>=16KB) para a PSRAM. A arduinoWebSockets usa
+  // malloc() para o buffer de RX de cada frame; os deltas de áudio da OpenAI são
+  // grandes (>64KB) e não cabem na RAM interna fragmentada (~126KB) -> a conexão
+  // caía sem log. Com isso, esses frames são alocados na PSRAM (8MB livres).
+  heap_caps_malloc_extmem_enable(16 * 1024);
+  {
+    // Teste decisivo: um malloc grande (como o buffer de RX da arduinoWebSockets)
+    // cai na PSRAM ou na RAM interna? PSRAM no ESP32-S3 mapeia em 0x3C00_0000+.
+    void* _t = malloc(80 * 1024);
+    bool inPsram = _t && ((uint32_t)_t >= 0x3C000000UL && (uint32_t)_t < 0x3E000000UL);
+    Serial.printf("[BOOT] extmem: malloc(80KB) -> %s (ptr=%p)\n",
+                  inPsram ? "PSRAM (ok)" : "INTERNAL (extmem NAO ativo!)", _t);
+    free(_t);
+  }
 
-  spkQueue = xQueueCreate(SPK_QUEUE_LEN, sizeof(AudioBlock_t));
-  micQueue = xQueueCreate(RT_MIC_QUEUE_LEN, sizeof(MicChunk_t));
-  if (!spkQueue || !micQueue) {
-    Serial.println("[FATAL] Failed to create queues!");
+  // ====== STAGE 1/4: Buffers + Queues (em PSRAM) ======
+  showBootStage(CRGB(255, 100, 0), 1);
+  Serial.printf("[BOOT] Stage 1/4: buffers+queues | heap=%d largestInternal=%d PSRAM=%d\n",
+                ESP.getFreeHeap(),
+                (int)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                ESP.getFreePsram());
+  Serial.flush();
+
+  // Buffers grandes de base64 -> PSRAM (poupa RAM interna p/ WiFi/TLS/WS).
+  rtDecodeBuf = (uint8_t*)heap_caps_malloc(RT_DECODE_CAP, MALLOC_CAP_SPIRAM);
+  rtTxBuf     = (char*)heap_caps_malloc(RT_TX_CAP, MALLOC_CAP_SPIRAM);
+  if (!rtDecodeBuf || !rtTxBuf) {
+    Serial.println("[FATAL] Failed to alloc base64 buffers in PSRAM!");
     setAllLEDs(CRGB::Red);
     while (1) delay(1000);
   }
-  Serial.printf("[QUEUE] spkQueue: %d x %d B | micQueue: %d x %d B\n",
+  Serial.println("[BOOT] base64 buffers OK (PSRAM). Creating spkQueue...");
+  Serial.flush();
+
+  // Filas em PSRAM (xQueueCreateWithCaps): a spkQueue pede ~98KB contíguos —
+  // grande demais p/ a RAM interna aqui. Nenhuma delas é usada de ISR, então
+  // PSRAM é seguro (só task<->task via memcpy).
+  spkQueue = xQueueCreateWithCaps(SPK_QUEUE_LEN, sizeof(AudioBlock_t), MALLOC_CAP_SPIRAM);
+  if (!spkQueue) {
+    Serial.printf("[FATAL] spkQueue create failed (need %d B in PSRAM)\n",
+                  SPK_QUEUE_LEN * (int)sizeof(AudioBlock_t));
+    setAllLEDs(CRGB::Red);
+    while (1) delay(1000);
+  }
+  Serial.println("[BOOT] spkQueue OK. Creating micQueue...");
+  Serial.flush();
+
+  micQueue = xQueueCreateWithCaps(RT_MIC_QUEUE_LEN, sizeof(MicChunk_t), MALLOC_CAP_SPIRAM);
+  if (!micQueue) {
+    Serial.println("[FATAL] micQueue create failed!");
+    setAllLEDs(CRGB::Red);
+    while (1) delay(1000);
+  }
+  Serial.printf("[QUEUE] spkQueue: %d x %d B | micQueue: %d x %d B (ambas PSRAM)\n",
                 SPK_QUEUE_LEN, (int)sizeof(AudioBlock_t),
                 RT_MIC_QUEUE_LEN, (int)sizeof(MicChunk_t));
+  Serial.flush();
 
   // ====== STAGE 2/4: Audio hardware ======
   showBootStage(CRGB::Blue, 2);
@@ -978,10 +1188,11 @@ void setup() {
   showBootStage(CRGB::Purple, 4);
   Serial.println("[BOOT] Stage 4/4: Opening Realtime WS + starting tasks...");
 
-  // Auth + beta header. TLS sem verificação de cert (MVP, igual v2/v3 setInsecure).
+  probeOpenAI();  // diagnóstico: TLS + auth antes do WS
+
+  // Auth. GA API: SEM o header "OpenAI-Beta: realtime=v1" (foi descontinuado).
   {
-    String hdr = String("Authorization: Bearer ") + OPENAI_API_KEY +
-                 "\r\nOpenAI-Beta: realtime=v1";
+    String hdr = String("Authorization: Bearer ") + OPENAI_API_KEY;
     ws.setExtraHeaders(hdr.c_str());
   }
   ws.onEvent(onWsEvent);
