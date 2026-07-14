@@ -188,7 +188,7 @@ Em **Tools**, configure:
 
 #### Compilar e Upload
 
-1. Abra `robot_voice_assistant_v2/robot_voice_assistant_v2.ino` na Arduino IDE
+1. Abra `archive/robot_voice_assistant_v2/robot_voice_assistant_v2.ino` na Arduino IDE (⚠️ arquivado — veja `archive/README.md` para os firmwares ativos)
 2. Clique em **✓ Verify** para compilar
 3. Clique em **→ Upload** para flashar
 4. Abra **Tools → Serial Monitor** a **115200 baud**
@@ -209,13 +209,13 @@ arduino-cli lib install "FastLED"
 # Compilar
 arduino-cli compile \
   --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi \
-  robot_voice_assistant_v2/
+  archive/robot_voice_assistant_v2/
 
 # Upload (ajuste a porta)
 arduino-cli upload \
   --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi \
   --port /dev/ttyUSB0 \
-  robot_voice_assistant_v2/
+  archive/robot_voice_assistant_v2/
 
 # Monitorar
 arduino-cli monitor --port /dev/ttyUSB0 --config baudrate=115200
@@ -280,17 +280,14 @@ assistant-robot/
 ├── ESP32_API_DOCS.md                       # Documentação detalhada da API
 ├── openapi.json                            # OpenAPI spec do servidor
 ├── DESCRITIVO_TECNICO.md / .html           # Descritivo técnico do produto
-├── robot_voice_assistant_v2/               # Firmware atual (Waveshare board)
-│   ├── robot_voice_assistant_v2.ino        # Sketch principal
-│   ├── es8311.cpp/h, es8311_reg.h          # Driver do codec DAC (speaker)
-│   ├── es7210.cpp/h, es7210_reg.h          # Driver do ADC de microfone
-│   ├── TCA9555.cpp/h                       # Driver do expansor de GPIO
-│   ├── TCA9555PWR.cpp/h                    # Wrapper de conveniência do TCA9555
-│   └── I2C_Driver.cpp/h                    # Helpers de I2C
-├── robot_voice_assistant/                  # Firmware v1 (DevKit + INMP441/MAX98357A) — mantido como referência
-│   ├── robot_voice_assistant.ino
-│   ├── mictester.ino
-│   └── MIGRATION_PLAN.md                   # Plano de migração v1 → v2 (Waveshare)
+├── v3REST/                                 # Firmware ativo — Plano A (REST + SSE)
+├── v3Realtime/                             # Firmware ativo — Plano B (OpenAI Realtime API)
+├── server/                                 # Backend (greenfield, pipeline OpenAI)
+├── archive/                                # Versões antigas, mantidas só como referência (ver archive/README.md)
+│   ├── robot_voice_assistant/              # Firmware v1 (DevKit + INMP441/MAX98357A)
+│   ├── robot_voice_assistant_v2/           # Firmware v2 (Waveshare, Whisper + Kokoro local)
+│   ├── robot_voice_assistant_v3/           # Cópia de trabalho anterior ao v3REST/
+│   └── robot_voice_assistant_v4/           # Cópia de trabalho anterior ao v3Realtime/
 └── tasks/
     └── prd-voice-assistant.md              # PRD do projeto
 ```
