@@ -7,12 +7,15 @@
  *  Em vez disso, o ESP32 abre UM WebSocket persistente com a OpenAI Realtime API
  *  (gpt-realtime-mini) e conversa fala<->fala:
  *
- *    - Mic  -> input_audio_buffer.append  (PCM16 24 kHz base64)
+ *    - Mic  -> input_audio_buffer.append  (áudio base64)
  *    - Server VAD segmenta o turno e gera a resposta sozinho
- *    - Resposta -> response.audio.delta   (PCM16 24 kHz base64) -> speaker
+ *    - Resposta -> response.output_audio.delta  (áudio base64) -> speaker
  *
- *  Todo o áudio é PCM16 24 kHz cru — o barramento I2S e os codecs rodam a
- *  24 kHz, então NÃO há resampling (o v3 REST reamostrava 24k->16k).
+ *  Formato do fio via toggle AUDIO_FORMAT_PCM24 (abaixo):
+ *    - Ligado (default): PCM16 24 kHz cru, sem resample (qualidade cheia). Frames
+ *      RX grandes -> EXIGE o patch #ifndef em WebSockets.h (ver README).
+ *    - Desligado: G.711 mu-law 8 kHz (som "de telefone", frames pequenos) com
+ *      resample 3:1 em software. O I2S e os codecs rodam sempre a 24 kHz.
  *
  *  Meia-duplex (sem AEC): o mic->WS é silenciado enquanto o robô fala
  *  (state == RESPONDING) para o próprio TTS não re-disparar o server_vad
@@ -50,12 +53,13 @@
 #include "mbedtls/base64.h"
 #include "lwip/dns.h"
 
-// Tamanho máximo de um frame WS (RX/TX). Precisa caber o maior delta de áudio
-// (JSON + base64). Definido ANTES do include da lib para valer no build.
+// Teto do frame WS de RX. A GA manda deltas de áudio (base64) em frames grandes
+// (dezenas de KB, > o default de 15KB da lib). ATENÇÃO: este #define NÃO basta —
+// a checagem (payloadLen > MAX_DATA_SIZE) fica em WebSockets.cpp, outra
+// translation unit, que não enxerga este #define do .ino. O teto real precisa
+// ser subido no próprio WebSockets.h (patch de 15KB -> 256KB; ver README). Este
+// #define fica só por consistência dentro deste .ino.
 #ifndef WEBSOCKETS_MAX_DATA_SIZE
-// A GA manda os deltas de áudio (base64) em frames grandes (podem passar de
-// 100KB). O buffer de RX é alocado via malloc() -> roteado p/ PSRAM em setup
-// (heap_caps_malloc_extmem_enable). Limite alto p/ caber o maior delta.
 #define WEBSOCKETS_MAX_DATA_SIZE (256 * 1024)
 #endif
 #include <WebSocketsClient.h>
@@ -66,6 +70,12 @@
 // Vêm de secrets.h (gitignored). Copie secrets.h.example -> secrets.h e
 // preencha WIFI_SSID / WIFI_PASSWORD / OPENAI_API_KEY.
 #include "secrets.h"
+
+// --- Formato de áudio no fio ---
+// PCM24 = qualidade cheia (PCM16 24kHz cru, sem resample). Frames RX ~6x maiores
+// -> EXIGE o patch #ifndef em WebSockets.h (ver README). Comente esta linha p/
+// voltar ao G.711 mu-law 8kHz (frames pequenos, som "de telefone") conhecido-bom.
+#define AUDIO_FORMAT_PCM24
 
 // --- OpenAI Realtime (cloud-direct; NO server) ---
 #define OPENAI_HOST        "api.openai.com"
@@ -595,18 +605,22 @@ static void sendSessionUpdate() {
 
   JsonObject audio = s["audio"].to<JsonObject>();
 
-  // Formato G.711 mu-law 8kHz (audio/pcmu): frames ~6x menores que PCM 24kHz,
-  // que a arduinoWebSockets não conseguia receber. Conversão 3:1 em software
-  // (mic 24k->8k / playback 8k->24k) porque os codecs ficam a 24kHz.
+  // Formato do áudio no fio. Com AUDIO_FORMAT_PCM24: PCM16 24kHz cru (qualidade
+  // cheia, frames grandes -> precisa do patch em WebSockets.h). Sem: G.711 mu-law
+  // 8kHz (frames ~6x menores, som de telefone) com resample 3:1 em software.
   JsonObject in = audio["input"].to<JsonObject>();
   JsonObject inFmt = in["format"].to<JsonObject>();
-  inFmt["type"] = "audio/pcmu";
-  JsonObject td = in["turn_detection"].to<JsonObject>();
-  td["type"] = "server_vad";
-
   JsonObject outp = audio["output"].to<JsonObject>();
   JsonObject outFmt = outp["format"].to<JsonObject>();
+#ifdef AUDIO_FORMAT_PCM24
+  inFmt["type"]  = "audio/pcm";  inFmt["rate"]  = 24000;
+  outFmt["type"] = "audio/pcm";  outFmt["rate"] = 24000;
+#else
+  inFmt["type"]  = "audio/pcmu";
   outFmt["type"] = "audio/pcmu";
+#endif
+  JsonObject td = in["turn_detection"].to<JsonObject>();
+  td["type"] = "server_vad";
   outp["voice"] = REALTIME_VOICE;
 
   String out;
@@ -616,6 +630,9 @@ static void sendSessionUpdate() {
 }
 
 /* ============ G.711 mu-law + resample 24kHz <-> 8kHz (3:1) ============ */
+// Só compilado no modo mu-law (sem AUDIO_FORMAT_PCM24). No modo PCM24 o áudio
+// vai/vem cru, sem companding nem resample.
+#ifndef AUDIO_FORMAT_PCM24
 
 // PCM16 -> mu-law (1 byte). G.711 padrão.
 static inline uint8_t pcm_to_ulaw(int16_t pcm) {
@@ -664,25 +681,35 @@ static void ulawUpsampleEnqueue(const uint8_t* ulaw, size_t n) {
   }
 }
 
-// Envia um chunk de mic como input_audio_buffer.append: downsample 24k->8k (÷3,
-// média de 3 amostras) -> mu-law -> base64 no rtTxBuf estático.
+#endif  // !AUDIO_FORMAT_PCM24
+
+// Envia um chunk de mic como input_audio_buffer.append. No modo PCM24: bytes
+// PCM16 24kHz crus -> base64. No modo mu-law: downsample 24k->8k (média de 3) ->
+// mu-law -> base64. Em ambos, resultado no rtTxBuf estático (PSRAM).
 static void sendMicAppend(const int16_t* pcm, size_t samples) {
   static const char* pre  = "{\"type\":\"input_audio_buffer.append\",\"audio\":\"";
   const size_t preLen = strlen(pre);
-  static uint8_t ulawBuf[RT_MIC_CHUNK_SAMPLES / 3 + 4];
 
+#ifdef AUDIO_FORMAT_PCM24
+  const uint8_t* src = (const uint8_t*)pcm;
+  size_t srcLen = samples * sizeof(int16_t);   // 2400*2 = 4800 B -> b64 ~6.4KB
+#else
+  static uint8_t ulawBuf[RT_MIC_CHUNK_SAMPLES / 3 + 4];
   size_t ulawN = 0;
   for (size_t i = 0; i + 3 <= samples; i += 3) {
     int32_t avg = ((int32_t)pcm[i] + pcm[i + 1] + pcm[i + 2]) / 3;
     ulawBuf[ulawN++] = pcm_to_ulaw((int16_t)avg);
   }
+  const uint8_t* src = ulawBuf;
+  size_t srcLen = ulawN;
+#endif
 
   memcpy(rtTxBuf, pre, preLen);
   size_t b64len = 0;
   int rc = mbedtls_base64_encode((uint8_t*)rtTxBuf + preLen, RT_TX_CAP - preLen - 3,
-                                 &b64len, ulawBuf, ulawN);
+                                 &b64len, src, srcLen);
   if (rc != 0) {
-    Serial.printf("[WS] base64 encode err %d (%d bytes)\n", rc, (int)ulawN);
+    Serial.printf("[WS] base64 encode err %d (%d bytes)\n", rc, (int)srcLen);
     return;
   }
   size_t pos = preLen + b64len;
@@ -693,8 +720,9 @@ static void sendMicAppend(const int16_t* pcm, size_t samples) {
 
 /* ======================= REALTIME: RECEIVE ======================= */
 
-// response.output_audio.delta -> base64 decode -> mu-law 8kHz -> upsample x3
-// -> PCM16 24kHz -> speaker.
+// response.output_audio.delta -> base64 decode -> speaker.
+// Modo PCM24: rtDecodeBuf já é PCM16 24kHz cru -> enfileira direto (sem resample).
+// Modo mu-law: rtDecodeBuf é mu-law 8kHz -> decode + upsample x3 -> PCM16 24kHz.
 static void handleAudioDelta(const char* json) {
   const char* b64; size_t b64len;
   if (!jsonStr(json, "delta", &b64, &b64len)) return;
@@ -707,8 +735,12 @@ static void handleAudioDelta(const char* json) {
                   rc, (int)b64len, RT_DECODE_CAP);
     return;
   }
-  // rtDecodeBuf contém `olen` bytes mu-law (8kHz).
+#ifdef AUDIO_FORMAT_PCM24
+  // PCM16 little-endian (mesma endianness do ESP32-S3) -> cast direto.
+  enqueueSamples((const int16_t*)rtDecodeBuf, olen / sizeof(int16_t));
+#else
   ulawUpsampleEnqueue(rtDecodeBuf, olen);
+#endif
 }
 
 // Server VAD detectou início de fala do usuário.
@@ -732,7 +764,9 @@ static void handleSpeechStarted() {
 static void handleResponseDone() {
   flushFillBlock();
   responseComplete = true;
+#ifndef AUDIO_FORMAT_PCM24
   g_upPrev = 0;  // zera continuidade do upsampler p/ o próximo turno
+#endif
 }
 
 static void handleRealtimeEvent(const char* json) {

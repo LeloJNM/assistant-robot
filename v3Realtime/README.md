@@ -209,6 +209,31 @@ arduino-cli upload \
 arduino-cli monitor --port /dev/ttyUSB0 --config baudrate=115200
 ```
 
+### ⚠️ Patch obrigatório na lib WebSockets (para PCM 24 kHz)
+
+O firmware usa **PCM16 24 kHz cru** por padrão (toggle `AUDIO_FORMAT_PCM24` no
+`.ino`). Os deltas de áudio da Realtime API chegam em frames base64 **grandes**
+(dezenas de KB), mas a `arduinoWebSockets` limita o frame de RX a **15 KB** e
+derruba a conexão (`clientDisconnect(1009)`) acima disso.
+
+O sketch tenta subir esse teto com um `#define` antes do include, mas isso **não
+funciona**: a checagem (`payloadLen > WEBSOCKETS_MAX_DATA_SIZE`) fica em
+`WebSockets.cpp`, uma *translation unit separada* que não enxerga o `#define` do
+`.ino`. Só o valor compilado na própria lib vale para essa checagem. É preciso
+editar o arquivo da lib **uma vez** (não está no git, não sobrevive a reinstalar):
+
+Em `libraries/WebSockets/src/WebSockets.h`, no bloco `#if defined(ESP8266) ||
+defined(ESP32)` (~linha 71), suba o valor de `15 * 1024` para `256 * 1024`:
+
+```c
+#ifndef WEBSOCKETS_MAX_DATA_SIZE
+#define WEBSOCKETS_MAX_DATA_SIZE (256 * 1024)
+#endif
+```
+
+Sem esse patch, use o modo mu-law 8 kHz (comente `#define AUDIO_FORMAT_PCM24` no
+`.ino`) — funciona sem editar a lib, porém com áudio "de telefone".
+
 ---
 
 ## ✅ Verificação
