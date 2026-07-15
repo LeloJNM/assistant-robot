@@ -129,12 +129,59 @@
       `pyproject.toml`/`pytest.ini` subindo a partir do cwd, não descendo em subpastas — por
       isso a partir da raiz é preciso apontar para `server` explicitamente (`pytest server`).
 
-- [ ] **0.5 Firmware `robot_voice_assistant_v5/`** — portar drivers de HW
+- [x] **0.5 Firmware `robot_voice_assistant_v5/`** — portar drivers de HW
       (`I2C_Driver`, `TCA9555*`, `es7210`, `es8311`) e pinagem confirmada de
       `archive/robot_voice_assistant_v2/robot_voice_assistant_v2.ino` (I2C 10/11, I2S
       12/13/14/16/15, PA EXIO8, LEDs GPIO38×5); reimplementar setup/loop, config NVS,
       `robot-XXXXXX`, `POST /auth/device`, fetch/push de config.
       Verificação: leitura de código / revisão manual (sem toolchain ainda nesta etapa).
+      Feito em 2026-07-15: 12 drivers copiados do v4 e conferidos byte-a-byte com `cmp`
+      (todos idênticos). Pinagem reconferida contra o v2 — igual ao v4, nada reaberto.
+      Camada de aplicação reescrita do zero contra o contrato atual de `server/`, **em
+      módulos** em vez de um `.ino` único (decisão tomada com o usuário): `pins.h`,
+      `state.h/.cpp`, `config.h/.cpp` (NVS + `applyConfigJson`), `net.h/.cpp` (Wi-Fi,
+      auth, fetch, WS), `audio.h/.cpp` (codecs/I2S/VAD/tasks), `ui.h/.cpp` (LEDs,
+      botões, volume, deep sleep), `.ino` fino com setup/loop, + `secrets.h.example`.
+      Motivo: o `.ino` do v4 já tem 1366 linhas e a 1.1 (SoftAP + DNSServer + WebServer
+      + página) entraria em cima; assim ela vira `provisioning.h/.cpp`. O Arduino compila
+      todo `.cpp` da pasta do sketch, então o 0.6 não muda por causa do split.
+      `PROVISIONING` reservado como pedido: está no enum de `state.h`, tem LED próprio
+      (magenta pulsando, `ui.cpp`) e os **três gatilhos do 1.1 já têm o lugar marcado**
+      com `TODO(1.1)` — NVS sem `wifiSsid` e 5 falhas de Wi-Fi no boot (`.ino`), e
+      long-press dedicado (`ui.cpp`, `handleGPIO0Button`, reusando o `btnPressStartMs`
+      do ISR que já existe). `enterProvisioning()` é um no-op deliberado que só loga e
+      devolve o controle: entrar no estado sem corpo deixaria o device parado num estado
+      sem saída, então até a 1.1 o boot segue com o bootstrap de `secrets.h`.
+      Outras decisões tomadas com o usuário: **não** persistir o JWT no NVS (re-auth a
+      cada boot, como o v4 — um token de 7 dias vencido no NVS só renderia loop de
+      reconexão contra o 1008, que é a dívida "reconexão sem reuso de JWT" ainda aberta
+      para a reconexão em runtime); VAD idêntico ao do v4 (`silence_ms`/`threshold` vêm
+      do `DeviceConfig`, cujos defaults 1500/500 batem com `VadConfig` de `models.py`;
+      grace period de 800 ms, teto de 15 s e timeout de 30 s ficam locais).
+      A revisão por leitura (que é a verificação deste item) achou **3 divergências reais
+      entre o `.ino` do v4 e o `server/` de hoje** — o contrato mudou desde o arquivado:
+      (1) o `applyConfigJson` do v4 aplicava `server_url`/`wifi_ssid`/`wifi_pass`, mas o
+      `DeviceConfig` de `models.py` não tem esses campos e o servidor nunca os envia (nem
+      no GET nem no `hub.push_config`) — era código morto **e** era exatamente o caminho
+      pelo qual "um push de URL/Wi-Fi inválido pode travar o device" (risco do item 1.2);
+      não portado, então o 1.2 nasce menor: reprovisionar rede passa a ser só do
+      PROVISIONING. (2) o v4 tratava os eventos `response` e `page_image`; o
+      `orchestrator.py` não emite nenhum dos dois — não portados. (3) o v4 marcava
+      `changed=true` em toda string recebida, mesmo igual à atual, então todo
+      config-fetch de boot reescrevia o NVS à toa — o v5 compara antes de marcar.
+      Também unificado o `currentVolume` global do v4 com `cfg.volume` (eram dois espelhos
+      do mesmo número, sincronizados na mão).
+      Contrato conferido campo a campo contra `auth.py`/`router.py`/`models.py`/
+      `ws/voice.py`, incluindo o `device_id` do query param ter que bater com o `sub` do
+      token (senão 1008) e o WAV subir como **uma** mensagem BINARY 16 kHz mono 16-bit.
+      Verificações mecânicas rodadas: `cmp` nos 12 drivers; todo símbolo cross-module tem
+      declaração em `.h`; cada `extern` tem exatamente 1 definição; balanço de chaves e
+      parênteses; `git check-ignore` confirmando que `secrets.h` é ignorado e que
+      `secrets.h.example` é rastreável.
+      NÃO compilado (0.6) nem testado em placa (0.7) — sem toolchain nesta etapa. O 0.6
+      vai precisar copiar `secrets.h.example` → `secrets.h` antes de compilar: o
+      `secrets.h` real é gitignored e não existe no repo, então hoje o build falha no
+      `#include "secrets.h"` de `config.cpp`/`net.cpp`.
 
 - [ ] **0.6 Compilar firmware** — `arduino-cli` com ESP32 core 3.x, PSRAM OPI, partição Huge APP.
       Verificação: `arduino-cli compile` sem erros.
