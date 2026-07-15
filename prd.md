@@ -332,6 +332,20 @@ chat de texto de teste no app; upload streamado + TTS streamado (latência); sto
 6. **Segurança TLS** — `setInsecure()` e `BOOT_DEVICE_SECRET` no binário são dívidas de produção.
 7. **URL do servidor no provisioning** — decidir se o captive portal expõe a URL ou usa default do
    build (recomendado: expor, para a migração local→nuvem ser indolor).
+8. **Achados de segurança da revisão automática pós-push do 0.2** (decisões conscientes de MVP,
+   revisitar antes de expor o servidor fora da rede local):
+   - **Fail-open na moderação** (`server/app/moderation/policy.py`, `OpenAIModerationPolicy.check`):
+     se a chamada à OpenAI Moderation falhar, o texto passa sem bloqueio ("allowing"). Para
+     `moderation_level="kids"` isso desliga o guardrail numa falha de rede em vez de recusar por
+     segurança — considerar fail-closed nesse nível específico.
+   - **Impersonation via segredo compartilhado** (`server/app/auth.py:authenticate_device`): com
+     `AUTH_ALLOW_AUTO_PAIR=true` (default), quem souber o `DEVICE_SHARED_SECRET` único pode se
+     autopairar como **qualquer** `device_id` ainda não registrado. Aceitável no fluxo de
+     bootstrap/dev descrito no código; resolver (segredo por-device, ou desligar auto-pair) antes
+     de produção.
+   - **Default fraco de `JWT_SECRET`** (`server/app/config.py`): `"change-me"` sem enforcement —
+     nada impede subir em produção sem trocar. `.env.example` já avisa; falta uma checagem em
+     runtime (ex.: recusar subir/logar warning alto se `JWT_SECRET` continuar no default).
 
 ---
 

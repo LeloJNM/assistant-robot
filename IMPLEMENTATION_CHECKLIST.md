@@ -63,6 +63,11 @@
       client OpenAI só falha de verdade quando uma chamada é feita (0.3). `uvicorn
       server.app.main:app` rodou a partir do venv e `curl http://localhost:8000/health` →
       `{"status":"ok"}` (HTTP 200), confirmado manualmente.
+      Revisão de segurança automática do push achou 3 pontos válidos (decisões conscientes de
+      MVP, não corrigidos nesta sessão): fail-open na moderação, impersonation de device via
+      `DEVICE_SHARED_SECRET` compartilhado, e default fraco de `JWT_SECRET` sem enforcement.
+      Registrados como dívida em `prd.md` §14, item 8 — resolver antes de expor o servidor fora
+      da rede local.
 
 - [ ] **0.3 Pipeline de voz mínimo com OpenAI real** — WAV de teste → WS →
       transcrição/resposta/áudio, com `OPENAI_API_KEY` real. Confirma nomes/preços vigentes dos
