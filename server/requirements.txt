@@ -6,3 +6,4 @@ PyJWT==2.13.0
 openai==2.45.0
 numpy==2.5.1
 scipy==1.18.0
+pytest==9.1.1

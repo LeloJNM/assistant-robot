@@ -101,10 +101,33 @@
       `DEFAULT_VOICE` de `alloy` para `marin` (recomendada pela OpenAI como voz de melhor
       qualidade) em `config.py`/`.env`/`.env.example`; reconfirmado rodando o cliente de novo.
 
-- [ ] **0.4 Testes automatizados mínimos** — pytest para `pipeline/sentences.py` (fatiador de
+- [x] **0.4 Testes automatizados mínimos** — pytest para `pipeline/sentences.py` (fatiador de
       frase). O repo arquivado alegava ter isso e não tinha nenhum arquivo de teste real — não
       repetir a lacuna.
       Verificação: `pytest` verde.
+      Feito em 2026-07-15: `pytest==9.1.1` (versão resolvida por `pip install` no
+      `server/.venv` já existente, mesmo padrão do 0.2) adicionado a `server/requirements.txt`.
+      12 testes reais em `server/tests/pipeline/test_sentences.py` para
+      `SentenceAccumulator`: fechamento em cada caractere de `_SENTENCE_ENDINGS`
+      (parametrizado, incluindo o `.strip()` que consome o `\n` mas preserva pontuação
+      visível), guarda de `_MIN_SENTENCE_CHARS` (abreviação curta tipo "Dr." não fatia — nem
+      com `min_chars` default nem custom), múltiplas frases completas num único `push()`,
+      acúmulo por `push()`s parciais antes de fechar, e `flush()` do resto sem pontuação
+      (incluindo buffer vazio e buffer só com espaço, ambos retornando `None`). Nenhum bug
+      real encontrado em `sentences.py` — só um teste inicial com expectativa errada
+      (esperava `"A\n"` de volta, mas o código dá `.strip()` na frase fechada), corrigido no
+      teste, não no código.
+      Config: `server/pyproject.toml` (`[tool.pytest.ini_options]`, `testpaths=["tests"]`,
+      `pythonpath=["."]`) — `server/`=rootdir do pytest, `app/` importável como pacote de
+      topo (`from app.pipeline.sentences import ...`, mesmo estilo dos imports relativos
+      internos de `app/*`). Validado rodando dos dois lugares: `cd server && pytest` (12
+      passed) e, da raiz, `pytest server` (12 passed, mesmo rootdir resolvido via
+      `server/pyproject.toml`). Achado (não é bug, é comportamento normal de resolução de
+      rootdir do pytest — mesma classe de sensibilidade a cwd do device 0.2/0.3, mas aqui só
+      afeta como invocar o comando, não o app): `pytest` **sem argumento** a partir da raiz do
+      repo falha com `ModuleNotFoundError: No module named 'app'`, porque o pytest só procura
+      `pyproject.toml`/`pytest.ini` subindo a partir do cwd, não descendo em subpastas — por
+      isso a partir da raiz é preciso apontar para `server` explicitamente (`pytest server`).
 
 - [ ] **0.5 Firmware `robot_voice_assistant_v5/`** — portar drivers de HW
       (`I2C_Driver`, `TCA9555*`, `es7210`, `es8311`) e pinagem confirmada de

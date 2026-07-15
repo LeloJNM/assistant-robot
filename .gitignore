@@ -11,3 +11,4 @@ server/data/
 server/scripts/output/
 **/__pycache__/
 *.pyc
+.pytest_cache/
