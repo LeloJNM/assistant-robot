@@ -354,6 +354,21 @@ chat de texto de teste no app; upload streamado + TTS streamado (latência); sto
    pelo `.gitignore`) — gerou uma pasta `data/` solta na raiz durante os testes do 0.3, removida
    manualmente. Não corrigido nesta rodada (fora do escopo do 0.3); resolver do mesmo jeito que
    `_ENV_FILE` (ancorar em `Path(__file__)`) antes de depender de persistência real.
+10. **JWT viaja na query string do WebSocket** (achado da revisão automática pós-push do 0.5;
+    `robot_voice_assistant_v5/net.cpp:343` monta `/esp32/voice?token=...`, e
+    `server/app/ws/voice.py:51` lê de `query_params`). Query strings vazam para logs de servidor,
+    de proxy e de CDN mesmo sob `wss://`, onde só o transporte é cifrado — e sob `ws://` na LAN
+    (o fluxo de dev de hoje) vão em claro no fio. Com `jwt_ttl_seconds` em 7 dias, um token que
+    caia num log é reutilizável por uma semana. **Não é dívida só do firmware:** o `?token=` é o
+    contrato do servidor, então corrigir exige mudar os dois lados juntos — mandar o JWT num header
+    (`arduinoWebSockets` suporta via `setAuthorization`/headers extras) ou trocar por um ticket
+    curto de uso único emitido no REST e validado no handshake. Fora do escopo do 0.5 (que proibia
+    tocar em `server/`) e não corrigido; resolver junto com a Fase 1, ou antes de expor o servidor
+    fora da rede local — o que vier primeiro. Reduzir o TTL do JWT limita a janela, mas não fecha
+    o vazamento.
+
+    Os outros dois achados do mesmo push (`setInsecure()` e transporte em texto puro) são o item 6
+    e o fluxo de dev em LAN documentado — conhecidos, sem ação nova.
 
 ---
 
