@@ -1,0 +1,349 @@
+# PRD — Robô Tutor de Estudos (ESP32-S3 + Servidor + Plano de Controle)
+
+> **Documento vivo · versão 2 (2026-07-13).** Substitui o "Plano — Replanejamento" anterior,
+> incorporando a análise de firmware/hardware daquele documento e cobrindo o **sistema inteiro**:
+> hardware, pipeline de voz, servidor, firmware e o **plano de controle** (Wi-Fi provisioning +
+> app web de configuração).
+>
+> **Regras de citação:** afirmações de hardware citam o datasheet **ou** são marcadas como
+> *não reconferível (PDF ausente do repo)*; afirmações de código citam `arquivo:linha`.
+
+---
+
+## 1. Visão geral & objetivos
+
+Robô assistente/tutor de estudos para uma "sala maker", baseado na **Waveshare
+ESP32-S3-AUDIO-Board v1.1**. O robô é um **thin client de áudio**: grava a voz (push-to-talk /
+VAD), envia ao servidor, e reproduz a resposta em voz. Toda a inteligência (STT, LLM, TTS),
+moderação, RAG e configuração por dispositivo vivem no **servidor**.
+
+**Objetivos deste PRD:**
+1. Definir a arquitetura-alvo de ponta a ponta (device ↔ servidor ↔ OpenAI).
+2. Especificar o **plano de controle** — hoje inexistente — que permite **conectar o robô à rede**
+   e **mudar voz/persona/volume/moderação** sem reflashar: **Wi-Fi provisioning (SoftAP)** + um
+   **app web/PWA** servido pelo próprio backend.
+3. Consolidar a análise de HW/firmware e registrar dívidas, riscos e roadmap.
+
+**Não-objetivos (nesta rodada):** escrever código. Este documento é **somente especificação**.
+O firmware `v4` e o servidor greenfield já existem (escritos, **não rodados** — ver §2); o PRD
+descreve o que falta para o plano de controle e como o todo se encaixa.
+
+---
+
+## 2. Estado atual / versões
+
+| Versão | O que é | Backend |
+|---|---|---|
+| **v1** (`robot_voice_assistant/`) | Firmware original (INMP441 + MAX98357A) + docs do servidor | sim (não no repo) |
+| **v2** (`robot_voice_assistant_v2/`) | Thin client WebSocket, placa Waveshare (Whisper + Kokoro local) | sim (não no repo) |
+| **v3REST / v3Realtime** | MVPs serverless — ESP fala **direto** com a OpenAI (chave no binário) | não |
+| **v4** (`robot_voice_assistant_v4/`) | Thin client do **servidor greenfield** (pipeline OpenAI discreto) | **sim** (`server/`) |
+| **servidor** (`server/`) | Backend FastAPI que a v4 consome | — |
+
+> **v2 é o modelo de referência de UX:** WebSocket persistente com tráfego completo e **baixo
+> delay**, além de RAG. O servidor greenfield é a **evolução da v2** (mesmo transporte WS + hook de
+> RAG + fatiamento por frase). Os MVPs v3 (REST/Realtime) foram experimentos para "ter algo
+> funcional" e **não** são a arquitetura-alvo.
+
+**Maturidade (de `robot_voice_assistant_v4/ESTADO_E_ROADMAP.md`):** firmware v4 e servidor
+greenfield foram **escritos contra o mesmo contrato**, mas **nunca executados** (o ambiente não
+tinha toolchain Arduino nem `pip`/`venv`). Servidor: `py_compile` em todos os módulos + teste do
+fatiador de frases (`server/app/pipeline/sentences.py`). Firmware: revisão manual, **não
+compilado**. É código pronto para a primeira subida, não validado ponta-a-ponta.
+
+> ⚠️ **Inconsistência de doc a corrigir:** `robot_voice_assistant_v4/README.md:13` afirma que "o
+> servidor greenfield ainda não existe" — desatualizado; o servidor **existe** em `server/`
+> (escrito, não rodado).
+
+---
+
+## 3. Hardware — validação vs datasheet
+
+**Placa:** Waveshare ESP32-S3-AUDIO-Board v1.1, módulo **N16R8** (16 MB Flash / 8 MB PSRAM OPI),
+Arduino Core 3.x (`robot_voice_assistant_v2/robot_voice_assistant_v2.ino:10`).
+
+> ⚠️ **Datasheet ausente do repo.** A validação da Fase 2 citava
+> `AudioDevBoardDatasheet/ESP32-S3-AUDIO-Board_1.1.pdf`, que **não está mais presente** (nenhum PDF
+> no repo). As confirmações abaixo vêm da rodada de análise anterior e **precisam ser
+> reconferidas** quando o PDF for restaurado. Itens marcados 🔁 dependem do datasheet.
+
+### Confirmado (código ↔ análise)
+| Item | Valor | Citação |
+|---|---|---|
+| Codec DAC/speaker **ES8311** | I2C `0x18` | `..._v2.ino:65` |
+| ADC mic **ES7210** | I2C `0x40` | `..._v2.ino:70` |
+| Expansor GPIO **TCA9555** | I2C `0x20` | libs `TCA9555PWR` |
+| I2C (SCL/SDA) | GPIO **10 / 11** | `..._v2.ino:52-53` |
+| I2S (MCLK/SCLK/LCLK/DOUT/DIN) | **12/13/14/16/15** | `..._v2.ino:56-60` |
+| PA enable (NS4150B) | TCA9555 **EXIO8** | `..._v2.ino:73` |
+| LEDs WS2812B | GPIO **38**, count **5** | `..._v2.ino:83-84` |
+| Buffer gravação PSRAM | 15 s / 480 000 B | `..._v2.ino:105-107` |
+
+### 🔁 Divergências a resolver (dependem do datasheet)
+1. **BAT_ADC**: datasheet indica **GPIO1**; `robot_voice_assistant/MIGRATION_PLAN.md:667` afirma
+   **GPIO8**. → o futuro monitor de bateria deve usar o pino correto (provável **GPIO1**).
+2. **Nº de WS2812B**: esquemático mostrava **6–7**; firmware usa `WS2812_COUNT=5`
+   (`..._v2.ino:84`). → conferir quantos estão populados.
+3. **Nomenclatura do módulo**: `robot_voice_assistant/DESCRITIVO_TECNICO.md:19` diz "N8R16";
+   correto é **N16R8**.
+4. **Nº de mics do ES7210** (1–4): firmware lê 2 canais TDM e faz média L+R. → conferir populados.
+
+---
+
+## 4. Arquitetura do sistema
+
+```
+                          ┌──────────────────────── SERVIDOR (FastAPI, server/) ───────────────────────┐
+                          │                                                                             │
+ ESP32-S3 (v4)            │   WS /esp32/voice ──▶ orchestrator ──▶ STT ▶ moderação ▶ contexto/RAG ▶     │        ┌─────────┐
+ ┌───────────┐   WAV 16k  │                                       LLM(stream) ▶ TTS ▶ transcode 24k→16k │──────▶│ OpenAI  │
+ │ mic ▶ WS  │──────────▶ │                                                        │                    │        └─────────┘
+ │ WS ▶ spk  │◀────────── │   PCM16 16k por frase  ◀───────────────────────────────┘                    │
+ └───────────┘  eventos+  │                                                                             │
+   ▲  config push (WS)    │   REST: /auth/device · GET/PUT /devices/{id}/config · /admin/login (NOVO)   │
+   │                      │   DeviceStore (config por device) · ConnectionHub (push ao vivo)            │
+   │                      │   Static: /app  ──────────────────────────────────────────────────┐        │
+   └──────────────────────┼──────────────────────────────────────────────────────────────────┼────────┘
+   SoftAP captive portal  │                                                                    ▼
+   (1ª conexão Wi-Fi)     │                                              PWA de configuração (navegador)
+                          └────────────────────────────────────────────────────────────────────────────
+```
+
+**Três planos:**
+- **Plano de voz** (existente): device ↔ servidor por WebSocket; pipeline discreto OpenAI.
+- **Plano de config** (existente no backend): `DeviceStore` + REST `GET/PUT /devices/{id}/config`
+  + push ao vivo por WS (`ConnectionHub`).
+- **Plano de controle** (NOVO — este PRD): **SoftAP provisioning** no device + **PWA de
+  configuração** servida pelo backend, com **auth de admin** própria.
+
+---
+
+## 5. Pipeline de voz (alvo: discreto OpenAI)
+
+Transporte: **WebSocket único persistente** (`server/app/ws/voice.py`). Sobe **uma mensagem BINARY
+= WAV completo 16 kHz mono 16-bit**; desce **eventos TEXT + PCM16 16 kHz por frase**.
+
+Pipeline (`server/app/pipeline/orchestrator.py`, como gerador de eventos):
+```
+WAV 16k ─▶ STT ─▶ moderação ─▶ contexto/RAG ─▶ LLM (stream) ─▶ TTS ─▶ transcode 24k→16k ─▶ PCM16 16k ─▶ ESP
+          (OpenAI)  (OpenAI)      (no-op)        (OpenAI)      (OpenAI)   (scipy resample_poly)
+```
+**Fatiamento por frase** (`sentences.py`): o TTS da 1ª frase começa a tocar enquanto a LLM ainda
+gera as próximas → menor time-to-first-audio. Modelos default (`server/app/config.py:29-32`):
+`gpt-4o-transcribe`, `gpt-4o-mini`, `gpt-4o-mini-tts`, `omni-moderation-latest` (conferir nomes/
+preços vigentes ao rodar).
+
+**Roadmap de latência** (fecha a diferença para a v2 local):
+- **Upload streamado** (chunks em vez do WAV inteiro no fim da fala) → reduz time-to-first-token.
+- **TTS streamado por chunks** (cuidando de artefatos de fronteira no resample).
+- **Realtime API** permanece como **modo futuro opcional** — descartado como default por custo e
+  por dificultar a injeção de RAG/moderação; barge-in é limitado pelo I2S half-duplex desta placa.
+
+Eventos WS descidos (contrato em `robot_voice_assistant_v4/README.md:84-94`):
+`status`, `transcription`, `token`, `tts_start`, **BINARY PCM16**, `tts_done`, **`config`** (push
+ao vivo), `done`, `error`.
+
+---
+
+## 6. Firmware v4
+
+Evolução da v2; **hardware/áudio idênticos** (I2S 16 kHz estéreo compartilhado, downmix L+R, fila
+mono→estéreo do speaker, botões, LEDs, deep sleep). O que a v4 acrescenta:
+
+- **Config persistida em NVS** (`Preferences`, namespace `"robot"`;
+  `robot_voice_assistant_v4/robot_voice_assistant_v4.ino:129-135`), carregada no boot
+  (`loadConfig`, `:165`) e salva por push/boot (`saveConfig`, `:185`). Campos: `serverUrl`,
+  `wifiSsid`, `wifiPass`, `volume`, `vadSil`, `vadThr`, e cache de `voice`/`persona`/`modLevel`
+  (`:167-169`, tabela no `README.md:42-49`). Os `#define BOOT_*` de `secrets.h` são só o **fallback
+  de 1ª inicialização** (`:44`, `:131`).
+- **Identidade de device** `robot-XXXXXX` derivada do eFuse MAC (`:161`) — estável, não-secreta.
+- **Auth por pareamento**: `POST /auth/device` JSON `{device_id, device_secret}` → JWT (`:607-621`).
+- **Config-fetch no boot** (`GET /devices/{id}/config`) + **push ao vivo** por WS
+  `{"type":"config",...}` → `applyConfigJson` (`:661`) → `saveConfig` (`:715-716`, `:772-773`).
+- **VAD parametrizável** pela config remota (silêncio/limiar).
+- Boot em **6 estágios** com feedback de LED (`README.md:109-113`).
+
+### 6.1 NOVO — Estado de Provisioning (SoftAP captive portal)
+**Lacuna atual:** o boot faz `while (!connectWiFi()) { ... }`
+(`robot_voice_assistant_v4.ino:1268`, `connectWiFi` em `:580-582`) — se o Wi-Fi do NVS/secrets
+falhar, **tenta para sempre**, sem caminho de provisionamento. Um device novo **não consegue
+entrar na rede** sem reflashar `secrets.h`.
+
+**Especificação do novo estado `PROVISIONING`** (acrescentar ao `enum SystemState`, `:209`):
+- **Gatilhos:** (a) NVS sem `wifiSsid`; (b) N falhas consecutivas de `connectWiFi` no boot;
+  (c) **long-press** de um botão dedicado (reset-to-provisioning) que limpa `wifiSsid`/`wifiPass`.
+- **Comportamento:** sobe **SoftAP** `Robot-XXXXXX` (SSID derivado do `deviceId`) + **DNSServer**
+  (captive portal, resolve tudo para o IP do AP) + **WebServer** mínimo servindo uma página HTML.
+- **Página de setup:** lista de redes (scan `WiFi.scanNetworks`), campo de senha e **URL do
+  servidor** (default do build). Submit → `saveConfig()` → reboot → fluxo normal.
+- **Libs:** `WiFi` (AP), `WebServer`, `DNSServer` — **nativas do core**, sem BLE, sem libs novas.
+- **Feedback de LED:** cor dedicada de "modo setup" (ex.: ciano pulsante).
+- **Segurança de rollback (dívida do roadmap §4):** validar config antes de persistir; manter
+  **última config boa**; após N boots falhos com config nova, **cair para provisioning** em vez de
+  travar. Um push WS com URL/Wi-Fi inválido não pode "brickar" o device.
+
+---
+
+## 7. Servidor greenfield
+
+Estrutura (`server/app/`): `main.py` (FastAPI + lifespan), `config.py` (12-factor), `models.py`
+(schemas), `auth.py` (JWT + pareamento), `router.py` (REST), `ws/voice.py` (WS + `ConnectionHub`),
+`pipeline/*` (STT/LLM/TTS/transcode/sentences/orchestrator), `devices/store.py`
+(`DeviceStore` + `JSONDeviceStore` dev), `context/provider.py` (RAG, no-op),
+`moderation/policy.py` (guardrails).
+
+**Contrato REST existente** (`server/app/router.py`):
+- `POST /auth/device` → JWT (`:26-31`).
+- `GET /devices/{id}/config` → `DeviceConfig` (`:34-40`).
+- `PUT /devices/{id}/config` → merge + persiste + **push ao vivo** via `hub.push_config`
+  (`:43-57`, `ws/voice.py:34-40`).
+
+**Pontos de extensão** (interfaces cabeadas, sem implementar): **RAG** (`ContextProvider`,
+no-op), **Guardrails** (`ModerationPolicy`, nível por device `kids/teen/off`, antes da LLM),
+**config** (`DeviceStore` + `JSONDeviceStore`).
+
+### 7.1 NOVO — Adições para o plano de controle
+A lacuna está explícita em `server/app/router.py:50-51`: *"MVP: só o próprio device (auto-config).
+TODO: auth do app de configuração (identidade separada do device)"*. Hoje `GET/PUT config` exigem
+`auth_id == device_id` (`:38-39`, `:52-53`) — **só o próprio device** pode se configurar; um app
+não consegue.
+
+Adições (pequenas, sem tocar no pipeline):
+| Adição | Onde | Descrição |
+|---|---|---|
+| `ADMIN_PASSWORD` | `config.py` + `.env` | credencial única de admin (12-factor) |
+| `POST /admin/login` | `router.py` (novo) | senha → **JWT de admin** (claim distinto do device) |
+| `GET /devices` | `router.py` (novo) | lista devices do `DeviceStore` (só admin) |
+| Aceitar JWT admin | `require_device` → `require_admin_or_device` | admin pode `GET/PUT` qualquer device |
+| Servir estáticos | `main.py` `StaticFiles` em `/app` | entrega a PWA |
+
+Nada no pipeline de voz muda. O `PUT` já faz push ao vivo; o app só precisa de auth para chamá-lo.
+
+---
+
+## 8. Plano de controle (NOVO — coração deste PRD)
+
+### 8.1 Wi-Fi provisioning (SoftAP)
+Ver §6.1 (lado firmware). Fluxo do usuário: liga o robô novo → robô sobe `Robot-XXXXXX` → usuário
+conecta o celular a esse Wi-Fi → captive portal abre a página → escolhe a rede de casa/escola,
+digita a senha (e opcionalmente a URL do servidor) → robô reinicia e conecta. **Sem app nativo,
+sem BLE.**
+
+### 8.2 App web / PWA de configuração
+- **Servido pelo backend** como estáticos (`/app`) — HTML/CSS/JS simples, **sem build pesado**;
+  instalável (manifest + service worker), **theme-aware** (claro/escuro).
+- **Auth:** tela de senha → `POST /admin/login` → JWT de admin guardado no navegador.
+- **Telas MVP:**
+  1. **Lista de devices** (`GET /devices`) — id, online/offline, voz/persona atuais.
+  2. **Editor de config** (`GET/PUT /devices/{id}/config`) — controles para
+     **voz**, **persona** (texto), **volume** (slider) e **nível de moderação**
+     (`kids`/`teen`/`off`). Salvar → `PUT` → **push ao vivo** ao device conectado.
+- **Fora do MVP (fase futura):** upload de arquivos p/ RAG, chat de texto de teste, VAD avançado.
+
+### 8.3 Auth do app — modelo (MVP → futuro)
+- **MVP:** **senha admin única** em `.env`; um admin controla **todos** os devices do servidor.
+  Adequado a uma casa/sala rodando o próprio servidor.
+- **Projetado para crescer:** o JWT de admin já separa "usuário" de "device"; a evolução para
+  **contas de usuário** (email+senha, cada usuário dono de seus devices) troca o
+  `POST /admin/login` por um serviço de contas **sem** mexer nas rotas de config.
+
+---
+
+## 9. Modelo de config por device
+
+`DeviceConfig` (`server/app/models.py:15-25`), servido em `GET /config` e no push WS:
+
+| Campo | Default | Aplicado no device |
+|---|---|---|
+| `volume` (0–100) | 70 | ES8311, imediato |
+| `voice` | `alloy` | cache (fonte da verdade = servidor) |
+| `persona` | prompt tutor sala maker (`config.py:8-13`) | cache |
+| `moderation_level` (`kids`/`teen`/`off`) | `kids` | cache |
+| `vad` (`silence_ms`, `threshold`) | 1500 / 500 | task do microfone |
+
+`DeviceConfigUpdate` (`models.py:28-34`): **PUT parcial** — o app envia só o que muda. O firmware
+mantém cache dos campos ausentes. **Fonte da verdade = servidor**; o device é cache + aplicação.
+
+---
+
+## 10. Segurança
+
+- **TLS:** firmware usa `setInsecure()` (aceita qualquer cert). Produção: pinning/validação.
+- **Segredos:** `OPENAI_API_KEY` **só no servidor** (`.env`); nunca no firmware. Bootstrap Wi-Fi/
+  URL/`BOOT_DEVICE_SECRET` em `secrets.h` (gitignored) — mitigar o segredo no binário com
+  pareamento por-device no servidor.
+- **Pareamento de device:** `(device_id, device_secret)` cadastrado no servidor; auto-pair só em
+  dev (`auth_allow_auto_pair`, `config.py:26`).
+- **Admin:** `ADMIN_PASSWORD` forte; JWT admin com TTL; rate-limit em `/admin/login` e
+  `/auth/device`.
+
+---
+
+## 11. Hospedagem local → nuvem
+
+**12-factor** (`server/app/config.py`): toda config em env; única credencial secreta =
+`OPENAI_API_KEY`; sem estado no disco além do `DeviceStore` (trocável por DB). **URL do servidor
+não é hardcoded no firmware** — vive em NVS e é configurável pelo provisioning/app. Logo migrar
+**local → nuvem** é essencialmente **trocar uma URL** — sem reflashar, sem mover estado.
+
+- **Local (agora):** FastAPI+Uvicorn na LAN; `ngrok http 8000` p/ WSS em dev.
+- **Nuvem (quando escalar):** host com HTTPS/WSS estável; trocar `JSONDeviceStore` (dev-only, não
+  concorrente) por `DeviceStore` sobre **SQLite/Postgres**.
+
+---
+
+## 12. Custos OpenAI
+
+Dois baldes independentes; migrar local↔nuvem **não** muda o custo OpenAI.
+- **Hospedagem:** local ~R$0; nuvem **US$5–12/mês** (instância pequena, I/O-bound) + extras
+  opcionais (DB, storage RAG em centavos, domínio).
+- **Uso OpenAI** (dominado por áudio): STT ~**$0,006/min**; Moderation **grátis**; LLM "mini"
+  centavos; TTS ~**$0,015/min**. **Por interação ≈ $0,007–0,012 (~R$0,04–0,07)**. Mensal: uso leve
+  (30/dia) ~**$9**; sala movimentada (200/dia) ~**$60**. RAG futuro adiciona embeddings + vector
+  store (centavos). **Conferir sempre o preço vigente** em developers.openai.com/api/docs/pricing.
+
+---
+
+## 13. Roadmap / fases
+
+**Fase 0 — Subir o que existe (bloqueadores).** Rodar o servidor (deps, `.env`, `/health`,
+`/auth/device`, WS com WAV de teste — validar a API OpenAI de verdade); compilar/flashar a v4;
+ciclo de voz completo na placa.
+
+**Fase 1 — Plano de controle (este PRD, MVP):**
+1. Firmware: estado `PROVISIONING` (SoftAP + captive portal) + rollback de config.
+2. Servidor: `ADMIN_PASSWORD`, `POST /admin/login`, `GET /devices`, aceitar JWT admin, `StaticFiles`.
+3. PWA: login, lista de devices, editor (voz/persona/volume/moderação).
+
+**Fase 2 — Futuro:** RAG real (storage de arquivos + vector store + `ContextProvider` concreto);
+chat de texto de teste no app; upload streamado + TTS streamado (latência); store de produção
+(SQLite/Postgres); app nativo + BLE provisioning; barge-in; monitor de bateria; contas de usuário.
+
+---
+
+## 14. Riscos & questões em aberto
+
+1. **Datasheet ausente** — a validação de HW da Fase 2 não é reconferível até o PDF voltar (§3).
+2. **Nada rodou ainda** — v4 e servidor escritos, não executados; nomes de modelos/preços OpenAI a
+   confirmar ao rodar.
+3. **Config rollback** — sem validação, um push de config ruim pode travar o device (§6.1).
+4. **Divergências de HW** (BAT_ADC, nº de LEDs/mics, N16R8) a resolver antes de features de HW.
+5. **Evolução de auth do app** — senha admin única → contas de usuário quando houver multi-tenant.
+6. **Segurança TLS** — `setInsecure()` e `BOOT_DEVICE_SECRET` no binário são dívidas de produção.
+7. **URL do servidor no provisioning** — decidir se o captive portal expõe a URL ou usa default do
+   build (recomendado: expor, para a migração local→nuvem ser indolor).
+
+---
+
+## 15. Métricas de sucesso / critérios de aceite
+
+**Voz:** conecta/autentica/abre WS em < 5 s; áudio do mic sem gaps; resposta sem stuttering;
+reconecta em < 10 s; heap livre nunca < 50 KB.
+
+**Provisioning:** device novo (sem NVS) sobe SoftAP; usuário conecta e configura Wi-Fi pelo
+navegador; device reinicia e conecta à rede escolhida — **sem reflashar, sem app nativo**. Reset-
+to-provisioning (long-press) volta ao SoftAP. Config inválida **não** trava o device (rollback).
+
+**App/config:** admin loga com a senha; vê a lista de devices; altera voz/persona/volume/moderação
+e a mudança **chega ao device conectado ao vivo** (push WS) e **persiste** entre reboots
+(config-fetch no boot).
