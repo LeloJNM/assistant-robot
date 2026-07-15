@@ -230,7 +230,30 @@
 ## Fase 2 — Backlog (detalhar quando chegar a vez)
 
 - [ ] 2.1 RAG real (`ContextProvider` concreto + storage de arquivos + vector store).
-- [ ] 2.2 Upload streamado (chunks) + TTS streamado — redução de latência.
+- [x] 2.2 ~~Upload streamado (chunks) +~~ TTS streamado — redução de latência.
+      Upload streamado ainda pendente; TTS streamado implementado em 2026-07-15.
+      **Problema:** `synthesize_pcm16k` acumulava TODOS os chunks da OpenAI TTS
+      antes de reamostrar e enviar — tempo morto de ~1.6 s antes do 1º byte de
+      áudio sair pro WS.
+      **Solução:** `stream_pcm16k` (gerador assíncrono) + `StreamingResampler`
+      (lfilter com estado zi/zf) — envia ~300 ms de áudio 16 kHz assim que a
+      OpenAI entrega os primeiros bytes, sem esperar a frase inteira.
+      **Decisão de resampling:** upsample→lfilter(zi/zf)→decimate, porque:
+      (1) continuidade perfeita entre chunks via estado do filtro — zero estalos;
+      (2) mesmo filtro Kaiser (β=5.0) do resample_poly — mesma qualidade;
+      (3) sem dependência externa (soxr/samplerate não necessários).
+      Alternativa descartada: `upfirdn` com overlap manual — gerenciamento de
+      estado difícil com ratios racionais (up=2/down=3).
+      Alternativa descartada: `resample_poly` por chunk sem estado — estalos
+      audíveis confirmados em teste.
+      **Acumulação:** ~300 ms (14.400 bytes @ 24 kHz) por window antes de cada
+      push ao resampler — tradeoff entre latência mínima e overhead do filtro.
+      **Testes:** 10 testes em `server/tests/pipeline/test_transcode.py` —
+      self-consistency (chunk vs single-push), sem cliques (análise de derivada),
+      correlação com batch >0.99, razão de samples correta.
+      **Arquivos alterados:** `server/app/pipeline/transcode.py` (StreamingResampler),
+      `server/app/pipeline/tts.py` (stream_pcm16k), `server/app/pipeline/orchestrator.py`
+      (_speak streaming).
 - [ ] 2.3 `DeviceStore` de produção (SQLite/Postgres) substituindo `JSONDeviceStore`.
 - [ ] 2.4 App nativo + BLE provisioning; barge-in; monitor de bateria (🔁 resolver GPIO do
       BAT_ADC quando o datasheet voltar).
