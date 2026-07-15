@@ -8,5 +8,6 @@ secrets.h
 server/.env
 server/.venv/
 server/data/
+server/scripts/output/
 **/__pycache__/
 *.pyc

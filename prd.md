@@ -346,6 +346,14 @@ chat de texto de teste no app; upload streamado + TTS streamado (latência); sto
    - **Default fraco de `JWT_SECRET`** (`server/app/config.py`): `"change-me"` sem enforcement —
      nada impede subir em produção sem trocar. `.env.example` já avisa; falta uma checagem em
      runtime (ex.: recusar subir/logar warning alto se `JWT_SECRET` continuar no default).
+9. **`device_store_path` relativo ao cwd, não a `server/`** (`server/app/config.py`, achado no
+   0.3 ao corrigir o mesmo problema em `env_file`): o default (`./data/devices.json`, também
+   fixado assim em `.env`/`.env.example`) resolve contra o cwd do processo. Como o comando
+   documentado (`uvicorn server.app.main:app`) roda com cwd=raiz do repo, isso cria
+   `<raiz>/data/devices.json` em vez de `server/data/devices.json` (que é o caminho já coberto
+   pelo `.gitignore`) — gerou uma pasta `data/` solta na raiz durante os testes do 0.3, removida
+   manualmente. Não corrigido nesta rodada (fora do escopo do 0.3); resolver do mesmo jeito que
+   `_ENV_FILE` (ancorar em `Path(__file__)`) antes de depender de persistência real.
 
 ---
 

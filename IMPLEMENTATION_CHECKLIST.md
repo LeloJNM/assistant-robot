@@ -69,11 +69,37 @@
       Registrados como dívida em `prd.md` §14, item 8 — resolver antes de expor o servidor fora
       da rede local.
 
-- [ ] **0.3 Pipeline de voz mínimo com OpenAI real** — WAV de teste → WS →
+- [x] **0.3 Pipeline de voz mínimo com OpenAI real** — WAV de teste → WS →
       transcrição/resposta/áudio, com `OPENAI_API_KEY` real. Confirma nomes/preços vigentes dos
       modelos (`gpt-4o-transcribe`, `gpt-4o-mini`, `gpt-4o-mini-tts`, `omni-moderation-latest`)
       em developers.openai.com/api/docs/pricing.
       Verificação: rodar o cliente de teste WS manualmente e ouvir o áudio de resposta.
+      Feito em 2026-07-15: confirmado em developers.openai.com/api/docs/pricing +
+      /api/docs/deprecations + páginas de cada modelo — os 4 defaults do `config.py` seguem
+      corretos e não-deprecated: `gpt-4o-transcribe` ($2.50/$10 por 1M tokens, ~$0.006/min),
+      `gpt-4o-mini` ($0.15/$0.60 por 1M tokens, ainda marcado "Default"), `gpt-4o-mini-tts`
+      (alias aponta pro snapshot `2025-12-15`; só o snapshot antigo `2025-03-20` é que sai de
+      linha em 2026-07-23), `omni-moderation-latest` (alias de `omni-moderation-2024-09-26`,
+      grátis). `server/.env` já sobrescrevia `LLM_MODEL=gpt-5-mini` (de uma sessão anterior) —
+      confirmado current e sem deprecação também. Nenhum default mudou de nome.
+      Cliente de teste: `server/scripts/ws_voice_test_client.py` (fora de `server/app/` de
+      propósito) — `POST /auth/device` (auto-pareamento), abre `/esp32/voice`, sintetiza o
+      próprio WAV de entrada em PT-BR via TTS real da OpenAI (decisão tomada com o usuário —
+      sem WAV de teste no repo, sem gravação manual), manda como BINARY, loga os eventos TEXT e
+      salva os frames PCM16 entre `tts_start`/`tts_done` em `.wav` por frase + um combinado
+      (`server/scripts/output/`, gitignored).
+      O teste contra a API real revelou 2 bugs de runtime corrigidos nesta sessão (mesma regra
+      do 0.2 — mínimo necessário): (1) `DEVICE_SHARED_SECRET` vazio em `server/.env` — auto-pair
+      nunca funcionaria; gerado um segredo de dev aleatório. (2) `config.py` usava
+      `env_file=".env"` relativo ao cwd do processo; como `uvicorn server.app.main:app` (comando
+      documentado) roda com cwd=raiz do repo, o `.env` nunca era carregado de verdade e todos os
+      `Settings` caíam nos defaults em silêncio (chave OpenAI placeholder, segredo vazio) — fix:
+      caminho absoluto baseado em `Path(__file__)`.
+      Rodado manualmente contra o servidor local com a chave real: transcrição, resposta em
+      streaming e TTS por frase funcionaram ponta-a-ponta (verificado ao vivo, não só "sem
+      erro"). O usuário ouviu o áudio gerado e pediu para trocar a voz padrão — trocado
+      `DEFAULT_VOICE` de `alloy` para `marin` (recomendada pela OpenAI como voz de melhor
+      qualidade) em `config.py`/`.env`/`.env.example`; reconfirmado rodando o cliente de novo.
 
 - [ ] **0.4 Testes automatizados mínimos** — pytest para `pipeline/sentences.py` (fatiador de
       frase). O repo arquivado alegava ter isso e não tinha nenhum arquivo de teste real — não

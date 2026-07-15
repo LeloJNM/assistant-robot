@@ -1,7 +1,16 @@
 """Configuração 12-factor via variáveis de ambiente (.env em dev)."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Caminho absoluto para server/.env — precisa ser independente do cwd do
+# processo: `uvicorn server.app.main:app` (padrão documentado no checklist)
+# roda com cwd=raiz do repo, não server/, então um env_file=".env" relativo
+# nunca era encontrado e todos os Settings caíam nos defaults em silêncio
+# (só descoberto no 0.3, testando de verdade contra OPENAI_API_KEY real).
+_ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 
 
 # Persona default do tutor (o device store pode sobrescrever por device).
@@ -14,7 +23,7 @@ DEFAULT_PERSONA = (
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore")
 
     # OpenAI
     openai_api_key: str = ""
@@ -36,7 +45,7 @@ class Settings(BaseSettings):
     output_sample_rate: int = 16000
 
     # Defaults de config por device
-    default_voice: str = "alloy"
+    default_voice: str = "marin"
     default_persona: str = DEFAULT_PERSONA
     default_moderation_level: str = "kids"
     default_volume: int = 70
