@@ -12,8 +12,16 @@ static Preferences prefs;
 
 void computeDeviceId() {
   uint64_t mac = ESP.getEfuseMac();
-  // 3 bytes menos significativos → 6 hex, estável por placa.
-  uint32_t suffix = (uint32_t)(mac & 0xFFFFFF);
+
+  // ESP.getEfuseMac() devolve os 6 bytes do MAC em ordem INVERTIDA: os 24 bits
+  // baixos são MAC[0..2], que é o OUI do fabricante (44:1b:f6 = Espressif) — igual
+  // em toda placa da mesma linha. O que identifica a unidade é MAC[3..5], que fica
+  // nos 24 bits altos.
+  //
+  // Até a 1.1 isto era `mac & 0xFFFFFF`, ou seja, o OUI: todo robô recebia o mesmo
+  // "robot-f61b44", colidindo no DeviceStore do servidor e no SSID do SoftAP.
+  // Descoberto ao conferir o SSID do AP contra o MAC real da placa no teste da 1.1.
+  uint32_t suffix = (uint32_t)((mac >> 24) & 0xFFFFFF);
   snprintf(deviceId, sizeof(deviceId), "robot-%06x", suffix);
 }
 
@@ -55,6 +63,25 @@ void saveVolume() {
   prefs.begin(NVS_NAMESPACE, /*readOnly=*/false);
   prefs.putUChar("volume", cfg.volume);
   prefs.end();
+}
+
+void requestProvisioning() {
+  prefs.begin(NVS_NAMESPACE, /*readOnly=*/false);
+  prefs.putBool("provReq", true);
+  prefs.end();
+
+  Serial.println("[CFG] Provisioning pedido -> reiniciando para subir o portal");
+  Serial.flush();
+  delay(100);
+  ESP.restart();
+}
+
+bool consumeProvisioningRequest() {
+  prefs.begin(NVS_NAMESPACE, /*readOnly=*/false);
+  bool requested = prefs.getBool("provReq", false);
+  if (requested) prefs.remove("provReq");
+  prefs.end();
+  return requested;
 }
 
 bool applyConfigJson(JsonObjectConst obj) {

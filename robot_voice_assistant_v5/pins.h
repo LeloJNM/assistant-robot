@@ -42,8 +42,18 @@
 #define BUTTON_PIN         0
 #define DEBOUNCE_MS        80
 
-/* --- Deep sleep --- */
-#define DEEP_SLEEP_LONG_PRESS_MS  3000
+/* --- Botão BOOT: limiares de long-press ---
+ * A ação acontece AO SOLTAR (ver handleGPIO0Button em ui.cpp), não ao cruzar o
+ * limiar: com o deep sleep disparando sozinho aos 3 s enquanto o botão estava
+ * segurado, os 10 s do PROVISIONING seriam inalcançáveis. Enquanto segura, o LED
+ * mostra em que faixa está (roxo = dorme, magenta = provisiona).
+ *
+ *   solta < 3 s   -> click (começa a ouvir)
+ *   3 s .. 10 s   -> deep sleep
+ *   >= 10 s       -> PROVISIONING (SoftAP + captive portal)
+ */
+#define DEEP_SLEEP_LONG_PRESS_MS    3000
+#define PROVISIONING_LONG_PRESS_MS  10000
 #define WAKEUP_MASK  ((1ULL << GPIO_NUM_0) | (1ULL << GPIO_NUM_4))
 
 /* --- Volume --- */

@@ -172,12 +172,21 @@ entrar na rede** sem reflashar `secrets.h`.
 **Especificação do novo estado `PROVISIONING`** (acrescentar ao `enum SystemState`, `:209`):
 - **Gatilhos:** (a) NVS sem `wifiSsid`; (b) N falhas consecutivas de `connectWiFi` no boot;
   (c) **long-press** de um botão dedicado (reset-to-provisioning) que limpa `wifiSsid`/`wifiPass`.
+  > **Implementado em 2026-07-16 (1.1) com duas divergências:** (a) o fallback de `secrets.h`
+  > ganha do gatilho — um device de NVS limpo mas com `BOOT_WIFI_SSID` preenchido entra direto na
+  > rede, sem portal (o portal exige `BOOT_WIFI_SSID` vazio, que é a config de produção). (c) o
+  > long-press **não** limpa `wifiSsid`/`wifiPass`: grava uma flag `provReq` no NVS e reinicia.
+  > Como o AP não tem timeout, apagar a rede antes de entrar no portal tornaria um long-press
+  > acidental irreversível sem um celular por perto; com a flag, o power-cycle é a saída e o
+  > submit sobrescreve as credenciais de qualquer jeito.
 - **Comportamento:** sobe **SoftAP** `Robot-XXXXXX` (SSID derivado do `deviceId`) + **DNSServer**
   (captive portal, resolve tudo para o IP do AP) + **WebServer** mínimo servindo uma página HTML.
 - **Página de setup:** lista de redes (scan `WiFi.scanNetworks`), campo de senha e **URL do
   servidor** (default do build). Submit → `saveConfig()` → reboot → fluxo normal.
 - **Libs:** `WiFi` (AP), `WebServer`, `DNSServer` — **nativas do core**, sem BLE, sem libs novas.
-- **Feedback de LED:** cor dedicada de "modo setup" (ex.: ciano pulsante).
+- **Feedback de LED:** cor dedicada de "modo setup" — **magenta pulsante** no que foi implementado,
+  não o ciano sugerido aqui: o ciano já é o Stage 3 do boot (Wi-Fi), e o modo setup precisa de uma
+  cor que não se confunda com "tentando conectar".
 - **Segurança de rollback (dívida do roadmap §4):** validar config antes de persistir; manter
   **última config boa**; após N boots falhos com config nova, **cair para provisioning** em vez de
   travar. Um push WS com URL/Wi-Fi inválido não pode "brickar" o device.
@@ -330,8 +339,10 @@ chat de texto de teste no app; upload streamado + TTS streamado (latência); sto
 4. **Divergências de HW** (BAT_ADC, nº de LEDs/mics, N16R8) a resolver antes de features de HW.
 5. **Evolução de auth do app** — senha admin única → contas de usuário quando houver multi-tenant.
 6. **Segurança TLS** — `setInsecure()` e `BOOT_DEVICE_SECRET` no binário são dívidas de produção.
-7. **URL do servidor no provisioning** — decidir se o captive portal expõe a URL ou usa default do
-   build (recomendado: expor, para a migração local→nuvem ser indolor).
+7. ~~**URL do servidor no provisioning**~~ — **resolvido em 2026-07-16 (item 1.1):** o portal
+   **expõe** o campo, pré-preenchido com `cfg.serverUrl` (o default do build no 1º boot), como o
+   PRD recomendava — a migração local→nuvem fica sendo só editar um campo no celular (§11). Campo
+   apagado no submit = mantém o valor atual, não vira string vazia.
 8. **Achados de segurança da revisão automática pós-push do 0.2** (decisões conscientes de MVP,
    revisitar antes de expor o servidor fora da rede local):
    - **Fail-open na moderação** (`server/app/moderation/policy.py`, `OpenAIModerationPolicy.check`):

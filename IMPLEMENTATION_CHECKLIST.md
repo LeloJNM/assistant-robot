@@ -183,19 +183,93 @@
       `secrets.h` real é gitignored e não existe no repo, então hoje o build falha no
       `#include "secrets.h"` de `config.cpp`/`net.cpp`.
 
-- [ ] **0.6 Compilar firmware** — `arduino-cli` com ESP32 core 3.x, PSRAM OPI, partição Huge APP.
+- [x] **0.6 Compilar firmware** — `arduino-cli` com ESP32 core 3.x, PSRAM OPI, partição Huge APP.
       Verificação: `arduino-cli compile` sem erros.
 
-- [ ] **0.7 Flash + ciclo de voz ponta-a-ponta na placa real** — mic → servidor → alto-falante.
+- [x] **0.7 Flash + ciclo de voz ponta-a-ponta na placa real** — mic → servidor → alto-falante.
       Verificação: teste manual com a placa física, monitor serial sem erros fatais.
 
 ## Fase 1 — Plano de controle (coração do PRD)
 
-- [ ] **1.1 Firmware: estado `PROVISIONING`** — SoftAP `Robot-XXXXXX` + `DNSServer` (captive
+- [x] **1.1 Firmware: estado `PROVISIONING`** — SoftAP `Robot-XXXXXX` + `DNSServer` (captive
       portal) + `WebServer` mínimo servindo página de setup (scan de redes, senha, URL do
       servidor). Gatilhos: NVS sem `wifiSsid`; N falhas de boot; long-press dedicado (estende o
       padrão de ISR do botão BOOT já existente no v4 arquivado, hoje só usado para deep sleep).
       Verificação: device novo sem NVS sobe AP visível; celular conecta e vê a página.
+      Feito em 2026-07-16: `provisioning.h/.cpp` novo (o split em módulos do 0.5 pagou o que
+      prometia — o `.ino` só ganhou as 3 chamadas de gatilho). SoftAP **aberto**
+      `Robot-XXXXXX` em 192.168.4.1, `DNSServer` com `"*"` → IP do AP, `WebServer` na 80 com
+      `/` (página), `/rescan` e `POST /save`; `onNotFound` devolve 302 para o AP, que é o que
+      dispara o "entrar na rede" do Android/iOS. Modo `WIFI_AP_STA` (não AP puro):
+      `WiFi.scanNetworks()` precisa da interface STA. SSID do vizinho passa por `htmlEscape`
+      (entrada não-confiável indo pra dentro do HTML); SSIDs vazios/duplicados (mesh) são
+      filtrados. Só libs nativas do core, como manda o prd.md §6.1.
+      Decisões tomadas com o usuário (todas registradas no prd.md): **AP sem timeout** — sem
+      Wi-Fi o device não tem o que fazer, e derrubar o AP no meio da digitação é pior que
+      esperar; saída sem configurar = power-cycle. **AP aberto** — captive portal com senha
+      exigiria o usuário descobrir a senha em algum lugar, e o robô não tem tela (§8.1).
+      **URL do servidor exposta** no portal, pré-preenchida (resolve prd.md §14 item 7 como o
+      PRD recomendava; campo apagado no submit mantém o valor atual em vez de virar string
+      vazia). **Fallback de `secrets.h` ganha do gatilho 1** — NVS limpo + `BOOT_WIFI_SSID`
+      preenchido entra direto na rede; o portal exige `BOOT_WIFI_SSID` vazio, que passa a ser
+      a config de "unidade de produção" (documentado no `secrets.h.example`).
+      Divergência consciente do prd.md §6.1(c): o long-press **não** limpa `wifiSsid`/`wifiPass`.
+      Grava a flag `provReq` no NVS e reinicia; o boot consome a flag e sobe o portal. Motivo:
+      com o AP sem timeout, apagar a rede antes de entrar no portal tornaria um long-press
+      acidental irreversível sem um celular por perto — com a flag, o power-cycle é a saída. O
+      apagamento também não compra nada, já que o submit sobrescreve as credenciais. Efeito
+      colateral bom: o portal roda no `setup()`, antes das tasks de rede/áudio/botões subirem,
+      então não precisa coordenar shutdown de task nenhuma.
+      **Conflito real de design encontrado no botão** (não estava no PRD): o `handleGPIO0Button`
+      chamava `enterDeepSleep()` assim que cruzava os 3 s **enquanto o botão estava segurado**,
+      então o limiar de 10 s do provisioning seria inalcançável — a placa apagava na mão do
+      usuário aos 3 s. Resolvido movendo a decisão para o **soltar** (escolha do usuário):
+      solta <3 s = click, 3–10 s = deep sleep, ≥10 s = provisioning, com o LED mudando de cor ao
+      cruzar cada faixa (roxo = vai dormir, magenta = vai provisionar) para não exigir contar
+      mentalmente. `updateLEDs()` sai cedo enquanto o hint está ativo, para não brigar pelos LEDs.
+      **Bugs reais encontrados durante o teste na placa (3):**
+      (1) **`deviceId` usava o OUI do fabricante, não a placa.** `computeDeviceId()` fazia
+      `mac & 0xFFFFFF`, mas `ESP.getEfuseMac()` devolve os bytes invertidos — os 24 bits baixos
+      são `MAC[0..2]`, o prefixo da Espressif. O MAC real da placa é `44:1b:f6:85:26:38` e o AP
+      subiu como `Robot-f61b44` (= `44:1b:f6` invertido). **Todo robô desta linha teria o mesmo
+      `deviceId` e o mesmo SSID**, colidindo no `DeviceStore` do servidor e no ar. Achado
+      exatamente por conferir o SSID do AP contra o MAC impresso pelo esptool. Corrigido para
+      `(mac >> 24) & 0xFFFFFF` → `robot-382685`, confirmado na placa. Bug do 0.5, invisível até
+      existir algo que expusesse o `deviceId` fora do próprio device.
+      (2) **A ISR do botão come a borda de release em taps curtos.** `DEBOUNCE_MS` é 80 ms e
+      descarta qualquer borda dentro da janela, incluindo o *release* — `btnIsHeld` ficava `true`
+      para sempre. Com a lógica nova isso travaria o botão; com a **antiga era pior**: o press
+      eterno cruzava os 3 s sozinho e a placa **entrava em deep sleep sem ninguém pedir**.
+      Corrigido com um `digitalRead` de conferência no `handleGPIO0Button`, guardado por uma
+      janela de `DEBOUNCE_MS` para não ler repique mecânico como release.
+      (3) **`arduino-cli compile` sem `--clean` gravou um binário com o `secrets.h` velho.**
+      Depois de esvaziar `BOOT_WIFI_SSID` para testar o gatilho 1, o device continuou entrando na
+      rede antiga; quase virou um diagnóstico errado de "o NVS sobreviveu ao erase-flash".
+      Confirmado comparando os binários: com `--clean` a string do SSID some do `.bin`, sem
+      `--clean` ela fica. Aviso adicionado ao `secrets.h.example`.
+      Comandos de verificação rodados e resultado observado:
+      `arduino-cli compile --clean --fqbn esp32:esp32:esp32s3:PSRAM=opi,PartitionScheme=huge_app`
+      → 0 erros, **0 warnings**, 49% da flash (1.566.171 B) e 17% da RAM. Achado de toolchain
+      que o 0.6/0.7 não registrou: o default é **`CDCOnBoot=default` (Disabled)**, e com ele o
+      `Serial` sai pela UART0 física — pelo USB só aparecem as mensagens do ROM e do
+      `ESP_LOG`, e o boot parece mudo. Monitorar exige `CDCOnBoot=cdc` no FQBN.
+      Teste na placa real (COM3, ESP32-S3 rev v0.2, MAC `44:1b:f6:85:26:38`):
+      `esptool erase-flash` (simula device novo, sem NVS) + upload → serial mostrou
+      `[PROV] Entering PROVISIONING (NVS sem wifiSsid)`, `[STATE] SETUP -> PROVISIONING`,
+      `[PROV] Found 15 networks`, `[PROV] AP "Robot-382685" (aberto) no ar — http://192.168.4.1/`.
+      O usuário conectou o celular: **a página abriu sozinha** (cabeçalho "Fazer login em
+      Robot-382685" = UI de captive portal do Android, provando DNSServer + 302), com o scan
+      preenchido, o `deviceId` no topo e a URL pré-preenchida. Salvou a rede → reboot →
+      `[CFG] Loaded: server=http://192.168.0.7:8000 wifi=brisa-3729860` →
+      `[WIFI] Connected! IP: 192.168.0.9` → `[AUTH] POST .../auth/device (device=robot-382685)`.
+      Ciclo do PRD §15 fechado: device novo → SoftAP → configura pelo celular → conecta, **sem
+      reflashar e sem app nativo**. O `[AUTH] Response code: -1` seguinte é só o servidor não
+      estar de pé nessa hora — fora do escopo do item.
+      Fora de escopo, registrado e não feito: o contador de 5 falhas de Wi-Fi cai no portal, mas
+      "config nova (voz/persona/volume) derrubou o device por N boots" continua sendo do 1.2 —
+      este contador é só de Wi-Fi e zera a cada boot. Também não testado: os gatilhos 2 (5 falhas)
+      e 3 (long-press de 10 s) foram exercitados só por leitura de código; a verificação oficial
+      do item é o gatilho 1, que é o que foi validado na placa.
 
 - [ ] **1.2 Firmware: rollback de config** — validar antes de persistir; manter última config
       boa; cair em `PROVISIONING` após N boots falhos com config nova (dívida já registrada no

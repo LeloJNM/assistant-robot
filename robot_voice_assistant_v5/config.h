@@ -50,6 +50,24 @@ void saveConfig();
 void saveVolume();
 
 /**
+ * Marca no NVS "no próximo boot, entre em PROVISIONING" e reinicia — **não retorna**.
+ * É o gatilho 3 do 1.1 (long-press de 10 s no BOOT, ver ui.cpp).
+ *
+ * Divergência consciente do prd.md §6.1(c), que descreve o long-press como um
+ * "reset-to-provisioning que limpa wifiSsid/wifiPass": aqui a rede salva NÃO é
+ * apagada. Motivo: como o AP não tem timeout (decisão desta rodada), apagar a config
+ * antes de entrar no portal tornaria um long-press acidental irreversível sem um
+ * celular por perto — o device ficaria preso no AP para sempre. Com a flag, o
+ * power-cycle é a saída: sem submit, o boot seguinte volta a usar a rede boa. O
+ * apagamento também não compra nada funcionalmente, já que o submit sobrescreve
+ * wifiSsid/wifiPass de qualquer jeito.
+ */
+void requestProvisioning();
+
+/** Lê e limpa a flag acima. Consumir cedo garante que o portal não vira loop. */
+bool consumeProvisioningRequest();
+
+/**
  * Aplica um objeto JSON de config no `cfg` (do fetch REST OU do push WS).
  * Campos ausentes são mantidos. Retorna true se algo mudou.
  *

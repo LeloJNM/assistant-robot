@@ -13,12 +13,13 @@
  *
  *  Organização (o Arduino compila todo .cpp desta pasta):
  *    pins.h     — pinagem e constantes de hardware
- *    state.*    — máquina de estados (inclui PROVISIONING, reservado p/ 1.1)
- *    config.*   — identidade robot-XXXXXX + config NVS + applyConfigJson
- *    net.*      — Wi-Fi, /auth/device, config-fetch, WebSocket de voz
- *    audio.*    — ES8311/ES7210/I2S, VAD, tasks de mic e alto-falante
- *    ui.*       — LEDs, botões, volume, deep sleep
- *    secrets.h  — bootstrap (copiar de secrets.h.example; gitignored)
+ *    state.*        — máquina de estados (inclui PROVISIONING)
+ *    config.*       — identidade robot-XXXXXX + config NVS + applyConfigJson
+ *    net.*          — Wi-Fi, /auth/device, config-fetch, WebSocket de voz
+ *    audio.*        — ES8311/ES7210/I2S, VAD, tasks de mic e alto-falante
+ *    ui.*           — LEDs, botões, volume, deep sleep
+ *    provisioning.* — SoftAP + captive portal (estado PROVISIONING)
+ *    secrets.h      — bootstrap (copiar de secrets.h.example; gitignored)
  *
  *  Board : Waveshare ESP32-S3-AUDIO-Board v1.1 (N16R8, Arduino Core 3.x)
  *  Libs  : arduinoWebSockets, ArduinoJson v7, ESP_I2S, FastLED, Preferences
@@ -35,6 +36,7 @@
 #include "net.h"
 #include "audio.h"
 #include "ui.h"
+#include "provisioning.h"
 
 /* ======================= FALHA FATAL ======================= */
 
@@ -45,32 +47,6 @@ static void fatal(const char* msg) {
     showErrorLEDs(3);
     delay(2000);
   }
-}
-
-/* ======================= PROVISIONING (reservado — checklist 1.1) ======================= */
-
-/**
- * Ponto de entrada do estado PROVISIONING.
- *
- * TODO(1.1): implementar o corpo — SoftAP "Robot-XXXXXX" + DNSServer (captive
- * portal) + WebServer servindo a página de setup (scan de redes, senha, URL do
- * servidor); ao salvar, persistir em NVS (cfg.wifiSsid/wifiPass/serverUrl +
- * saveConfig()) e reiniciar. Provavelmente em provisioning.h/.cpp, chamado daqui.
- *
- * Os três gatilhos previstos no checklist já têm seus lugares marcados:
- *   1. NVS sem wifiSsid        — abaixo, no Stage 3 do setup()
- *   2. N falhas de boot        — abaixo, no retry de Wi-Fi do Stage 3
- *   3. long-press dedicado     — em ui.cpp, handleGPIO0Button()
- *
- * Hoje é deliberadamente um no-op que só loga e devolve o controle: entrar em
- * STATE_PROVISIONING sem corpo deixaria o device parado num estado sem saída.
- * Enquanto 1.1 não existe, o boot segue com as credenciais de secrets.h.
- */
-static void enterProvisioning(const char* reason) {
-  Serial.printf("[PROV] Provisioning requested (%s)\n", reason);
-  Serial.println("[PROV] NOT IMPLEMENTED YET (checklist 1.1) — seguindo com o bootstrap de secrets.h");
-  // setState(STATE_PROVISIONING);
-  // runProvisioningPortal();   // não retorna: salva e reinicia
 }
 
 /* ======================= SETUP ======================= */
@@ -116,9 +92,19 @@ void setup() {
 
   parseServerUrl(cfg.serverUrl.c_str());
 
-  // Gatilho 1 do PROVISIONING: device novo, NVS ainda sem rede configurada.
+  // Os três gatilhos do PROVISIONING. runProvisioningPortal() nunca retorna: ou o
+  // usuário salva a config pelo celular (e o device reinicia), ou o AP fica no ar.
+
+  // Gatilho 3: long-press de 10 s no BOOT pediu o portal e reiniciou (ver ui.cpp).
+  // Testado antes do Wi-Fi de propósito — o pedido vale mesmo com uma rede que
+  // funciona, que é justamente o caso de "quero trocar de rede".
+  if (consumeProvisioningRequest()) {
+    runProvisioningPortal("long-press do botao BOOT");
+  }
+
+  // Gatilho 1: device novo, NVS ainda sem rede configurada.
   if (cfg.wifiSsid.isEmpty()) {
-    enterProvisioning("NVS sem wifiSsid");
+    runProvisioningPortal("NVS sem wifiSsid");
   }
 
   {
@@ -128,12 +114,14 @@ void setup() {
       Serial.printf("[WIFI] Retry %d/5...\n", wifiRetries);
       showErrorLEDs(3);
       if (wifiRetries >= 5) {
-        // Gatilho 2 do PROVISIONING: N falhas seguidas. Enquanto 1.1 não existe,
-        // reiniciamos — o que com credenciais erradas vira um loop de reboot
-        // (exatamente o que 1.1/1.2 vêm resolver).
-        enterProvisioning("5 falhas de Wi-Fi no boot");
-        Serial.println("[FATAL] WiFi failed after 5 retries. Restarting...");
-        ESP.restart();
+        // Gatilho 2: N falhas seguidas. Antes da 1.1 isso reiniciava, o que com
+        // credenciais erradas virava loop de reboot; agora cai no portal para o
+        // usuário corrigir a rede.
+        //
+        // Escopo: aqui a config *de rede* já é tratada. O caso de "config nova
+        // (voz/persona/volume) derrubou o device por N boots" é do item 1.2 e não
+        // está coberto — este contador é só de falha de Wi-Fi, e zera a cada boot.
+        runProvisioningPortal("5 falhas de Wi-Fi no boot");
       }
       showBootStage(CRGB::Cyan, 3);
       delay(2000);

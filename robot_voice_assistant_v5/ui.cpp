@@ -14,6 +14,11 @@ static CRGB leds[WS2812_COUNT];
 static unsigned long lastBlinkMs = 0;
 static bool blinkState = false;
 
+// Enquanto o BOOT está segurado além dos 3 s, o LED vira "preview" da ação que vai
+// acontecer ao soltar. Nesse intervalo updateLEDs() sai de fininho para não brigar
+// pelos mesmos LEDs a cada volta do loop().
+static bool btnHintActive = false;
+
 void uiInitLeds() {
   FastLED.addLeds<WS2812B, WS2812_PIN, RGB>(leds, WS2812_COUNT)
          .setCorrection(TypicalLEDStrip);
@@ -42,6 +47,8 @@ void showErrorLEDs(int blinkCount) {
 }
 
 void updateLEDs() {
+  if (btnHintActive) return;   // long-press em curso: o preview manda nos LEDs
+
   unsigned long now = millis();
   switch (currentState) {
     case STATE_SETUP:
@@ -53,9 +60,8 @@ void updateLEDs() {
 
     case STATE_PROVISIONING:
       // Magenta pulsando devagar = "me configure pelo celular". Cor exclusiva
-      // deste estado de propósito: é o sinal de que o SoftAP está no ar.
-      // O estado ainda não é alcançável (ver 1.1 no checklist), mas o LED já
-      // existe para não virar detalhe esquecido depois.
+      // deste estado de propósito: é o sinal de que o SoftAP está no ar. Quem
+      // chama daqui é o loop do portal (provisioning.cpp), não o loop() do .ino.
       if (now - lastBlinkMs >= 800) {
         lastBlinkMs = now; blinkState = !blinkState;
         setAllLEDs(blinkState ? CRGB::Magenta : CRGB::Black);
@@ -137,9 +143,9 @@ void enterDeepSleep() {
 static volatile bool buttonFlag = false;
 static volatile unsigned long lastButtonMs = 0;
 static volatile unsigned long btnPressStartMs = 0;
+static volatile unsigned long btnReleaseMs = 0;
 static volatile bool btnIsHeld = false;
 static volatile bool btnWasReleased = false;
-static bool btnLongPressHandled = false;
 
 static void IRAM_ATTR buttonISR() {
   unsigned long now = millis();
@@ -150,9 +156,9 @@ static void IRAM_ATTR buttonISR() {
     btnPressStartMs = now;
     btnIsHeld = true;
     btnWasReleased = false;
-    btnLongPressHandled = false;
   } else if (btnIsHeld) {
     btnIsHeld = false;
+    btnReleaseMs = now;   // a duração do press é decidida no soltar
     btnWasReleased = true;
   }
 }
@@ -165,20 +171,56 @@ void uiInitButtons() {
 }
 
 void handleGPIO0Button() {
-  // TODO(1.1): este é o ponto de entrada do PROVISIONING por long-press. Hoje o
-  // BOOT só distingue click (falar) de long-press de 3 s (deep sleep). A 1.1
-  // acrescenta um terceiro limiar — segurar ~10 s entra em PROVISIONING em vez
-  // de dormir — reusando btnPressStartMs, sem ISR nova.
-  if (btnIsHeld && !btnLongPressHandled) {
-    if (millis() - btnPressStartMs >= DEEP_SLEEP_LONG_PRESS_MS) {
-      btnLongPressHandled = true;
-      btnIsHeld = false;
-      enterDeepSleep();
-    }
+  // Rede de segurança para a borda de release comida pelo debounce da ISR: num tap
+  // mais curto que DEBOUNCE_MS (80 ms — bem dentro do alcance humano) a ISR descarta
+  // a borda de subida e btnIsHeld ficaria true para sempre. Como a decisão agora sai
+  // no soltar, isso travaria o botão; antes da 1.1 era pior, porque o press eterno
+  // cruzava os 3 s sozinho e a placa dormia sem ninguém pedir. O digitalRead resolve
+  // pelo estado real do pino. A janela de DEBOUNCE_MS evita ler o repique mecânico
+  // do início do press como se fosse um release.
+  if (btnIsHeld && (millis() - btnPressStartMs) > DEBOUNCE_MS &&
+      digitalRead(BUTTON_PIN) == HIGH) {
+    btnIsHeld = false;
+    btnReleaseMs = millis();
+    btnWasReleased = true;
   }
 
-  if (btnWasReleased && !btnLongPressHandled) {
-    btnWasReleased = false;
+  // Três ações no mesmo botão, decididas pela duração do press (limiares em pins.h).
+  // Nada dispara enquanto o botão está segurado: o v5 até a 0.5 dormia assim que
+  // cruzava os 3 s, o que tornava impossível chegar aos 10 s do PROVISIONING. Agora
+  // o LED antecipa a ação e a decisão sai no soltar.
+  if (btnIsHeld) {
+    unsigned long heldMs = millis() - btnPressStartMs;
+
+    // 0 = abaixo dos 3 s (não pinta nada: um click não deve apagar a cor do estado
+    // atual), 1 = faixa do deep sleep, 2 = faixa do provisioning.
+    static uint8_t lastBand = 0;
+    uint8_t band = 0;
+    if      (heldMs >= PROVISIONING_LONG_PRESS_MS) band = 2;
+    else if (heldMs >= DEEP_SLEEP_LONG_PRESS_MS)   band = 1;
+
+    if (band != 0 && band != lastBand) {
+      lastBand = band;
+      btnHintActive = true;
+      setAllLEDs(band == 2 ? CRGB::Magenta   // = cor do PROVISIONING
+                           : CRGB::Purple);  // = cor do deep sleep
+    }
+    if (band == 0) lastBand = 0;
+  }
+
+  if (!btnWasReleased) return;
+  btnWasReleased = false;
+  btnHintActive = false;
+
+  unsigned long heldMs = btnReleaseMs - btnPressStartMs;
+
+  if (heldMs >= PROVISIONING_LONG_PRESS_MS) {
+    Serial.printf("[BTN] Long-press %lu ms -> PROVISIONING\n", heldMs);
+    requestProvisioning();   // não retorna: marca a flag no NVS e reinicia
+  } else if (heldMs >= DEEP_SLEEP_LONG_PRESS_MS) {
+    Serial.printf("[BTN] Long-press %lu ms -> deep sleep\n", heldMs);
+    enterDeepSleep();
+  } else {
     buttonFlag = true;
   }
 }

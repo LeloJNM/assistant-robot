@@ -2,13 +2,14 @@
 /**
  * state.h — máquina de estados do firmware.
  *
- * STATE_PROVISIONING está reservado desde o design inicial (decisão da rodada,
- * ver "Decisões desta rodada" no IMPLEMENTATION_CHECKLIST.md). O corpo dele —
- * SoftAP `Robot-XXXXXX` + DNSServer (captive portal) + WebServer com a página de
- * setup — é o item 1.1 do checklist e ainda NÃO está implementado. O que já
- * existe aqui é o lugar dele: o estado no enum, o nome, o LED próprio (ui.cpp) e
- * os pontos de entrada marcados com TODO(1.1) no .ino. Assim a Fase 1 acrescenta
- * provisioning.h/.cpp e liga os gatilhos, sem redesenhar a máquina de estados.
+ * STATE_PROVISIONING foi reservado desde o design inicial (decisão da rodada, ver
+ * "Decisões desta rodada" no IMPLEMENTATION_CHECKLIST.md) e implementado no item
+ * 1.1: SoftAP `Robot-XXXXXX` + DNSServer (captive portal) + WebServer com a página
+ * de setup vivem em provisioning.h/.cpp.
+ *
+ * É um estado terminal do ponto de vista da máquina: `runProvisioningPortal()` não
+ * retorna. A saída é sempre por reboot — automático ao salvar a config, ou manual
+ * (power-cycle) se o usuário desistir.
  *
  * Transições implementadas hoje:
  *
@@ -18,10 +19,7 @@
  *   qualquer ──(WS caiu)──> SETUP
  *   LISTENING ──(LISTEN_TIMEOUT_MS)──> IDLE
  *   PROCESSING ──(evento error)──> IDLE
- *
- * Transições previstas para 1.1 (ainda não ligadas):
- *
- *   SETUP ──(NVS sem wifiSsid | N falhas de boot | long-press dedicado)──> PROVISIONING
+ *   SETUP ──(NVS sem wifiSsid | 5 falhas de Wi-Fi | flag de long-press)──> PROVISIONING
  *   PROVISIONING ──(credenciais salvas)──> reboot ──> SETUP
  */
 
