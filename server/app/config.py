@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     jwt_ttl_seconds: int = 7 * 24 * 3600
     device_shared_secret: str = ""
     auth_allow_auto_pair: bool = True
+    # Senha do painel de admin (checklist 1.3). Vazio DESABILITA o login de admin
+    # (fail-closed) — ver verify_admin_password em auth.py.
+    admin_password: str = ""
 
     # Modelos
     stt_model: str = "gpt-4o-transcribe"

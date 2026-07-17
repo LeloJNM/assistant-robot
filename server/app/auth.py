@@ -61,6 +61,18 @@ def _secret_matches(provided: str, expected: str) -> bool:
     return hmac.compare_digest(provided.encode(), expected.encode())
 
 
+def verify_admin_password(password: str) -> bool:
+    """Confere a senha do painel de admin (comparação constante no tempo).
+
+    Fail-closed: se `ADMIN_PASSWORD` estiver vazio, o login de admin fica
+    desabilitado e qualquer senha é recusada — evita um admin com senha vazia
+    quando a variável não foi configurada.
+    """
+    if not settings.admin_password:
+        return False
+    return hmac.compare_digest(password.encode(), settings.admin_password.encode())
+
+
 async def authenticate_device(store: DeviceStore, device_id: str, device_secret: str) -> bool:
     """Confere o pareamento.
 

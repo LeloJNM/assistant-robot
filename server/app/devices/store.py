@@ -15,7 +15,7 @@ import json
 import os
 from pathlib import Path
 
-from ..models import DeviceConfig, DeviceConfigUpdate
+from ..models import DeviceConfig, DeviceConfigUpdate, DeviceSummary
 
 
 class DeviceStore(abc.ABC):
@@ -34,6 +34,10 @@ class DeviceStore(abc.ABC):
     @abc.abstractmethod
     async def update_config(self, device_id: str, update: DeviceConfigUpdate) -> DeviceConfig:
         """Aplica um update parcial e retorna a config resultante."""
+
+    @abc.abstractmethod
+    async def list_devices(self) -> list[DeviceSummary]:
+        """Todos os devices cadastrados (device_id + config), sem o secret."""
 
 
 class JSONDeviceStore(DeviceStore):
@@ -87,3 +91,14 @@ class JSONDeviceStore(DeviceStore):
             entry["config"] = merged.model_dump()
             self._flush()
             return merged
+
+    async def list_devices(self) -> list[DeviceSummary]:
+        # Só device_id + config; o "secret" de pareamento fica de fora por
+        # construção (DeviceSummary não tem esse campo).
+        return [
+            DeviceSummary(
+                device_id=device_id,
+                config=DeviceConfig.model_validate(entry.get("config") or {}),
+            )
+            for device_id, entry in self._data.items()
+        ]

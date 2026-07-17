@@ -11,8 +11,21 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from .auth import authenticate_device, create_device_token, verify_token
-from .models import DeviceAuthRequest, DeviceConfig, DeviceConfigUpdate, TokenResponse
+from .auth import (
+    authenticate_device,
+    create_device_token,
+    create_token,
+    verify_admin_password,
+    verify_token,
+)
+from .models import (
+    AdminLoginRequest,
+    DeviceAuthRequest,
+    DeviceConfig,
+    DeviceConfigUpdate,
+    DeviceSummary,
+    TokenResponse,
+)
 from .ws.voice import hub
 
 router = APIRouter()
@@ -30,6 +43,37 @@ async def require_device(
     if payload.scope != "device":
         raise HTTPException(status_code=403, detail="token sem escopo de device")
     return payload.subject
+
+
+async def require_admin(
+    credentials: HTTPAuthorizationCredentials = Depends(_bearer),
+) -> str:
+    """Valida o Bearer JWT de admin (scope="admin") e devolve o subject.
+
+    Espelha require_device: 401 se o token é inválido/expirado, 403 se é válido
+    mas não tem escopo de admin (ex.: um token de device).
+    """
+    try:
+        payload = verify_token(credentials.credentials)
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="token inválido ou expirado")
+    if payload.scope != "admin":
+        raise HTTPException(status_code=403, detail="token sem escopo de admin")
+    return payload.subject
+
+
+@router.post("/admin/login", response_model=TokenResponse)
+async def admin_login(req: AdminLoginRequest) -> TokenResponse:
+    if not verify_admin_password(req.password):
+        raise HTTPException(status_code=401, detail="senha de admin inválida")
+    return TokenResponse(access_token=create_token("admin", scope="admin"))
+
+
+@router.get("/devices", response_model=list[DeviceSummary])
+async def list_devices(
+    request: Request, _admin: str = Depends(require_admin)
+) -> list[DeviceSummary]:
+    return await request.app.state.store.list_devices()
 
 
 @router.post("/auth/device", response_model=TokenResponse)

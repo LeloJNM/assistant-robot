@@ -270,7 +270,7 @@
       este contador é só de Wi-Fi e zera a cada boot. Também não testado: os gatilhos 2 (5 falhas)
       e 3 (long-press de 10 s) foram exercitados só por leitura de código; a verificação oficial
       do item é o gatilho 1, que é o que foi validado na placa.
- 
+  
 - [x] **1.2 Firmware: rollback de config** — validar antes de persistir; manter última config
       boa; cair em `PROVISIONING` após N boots falhos com config nova (dívida já registrada no
       `ESTADO_E_ROADMAP.md` arquivado: hoje um push de URL/Wi-Fi inválido pode travar o device).
@@ -365,11 +365,62 @@
       exercitado: um **ciclo de voz completo** com a config clampada (exige alguém falando com a
       placa) — o item verifica rollback, não voz, e o 0.7 já cobre o ciclo.
 
-- [ ] **1.3 Servidor: auth de admin** — `ADMIN_PASSWORD` em `config.py`/`.env`,
+- [x] **1.3 Servidor: auth de admin** — `ADMIN_PASSWORD` em `config.py`/`.env`,
       `POST /admin/login` → JWT com claim de admin real, `GET /devices` (lista via
       `DeviceStore`).
       Verificação: `curl -X POST /admin/login` com a senha certa retorna token; senha errada →
       401.
+      Feito em 2026-07-17: `admin_password: str = ""` na seção Auth de `config.py` (espelhado em
+      `.env.example` como `ADMIN_PASSWORD=`), `verify_admin_password()` em `auth.py`
+      (`hmac.compare_digest`, mesmo padrão constante-no-tempo de `_secret_matches`),
+      `AdminLoginRequest`/`DeviceSummary` em `models.py`, `list_devices()` na ABC `DeviceStore`
+      e na `JSONDeviceStore`, e em `router.py`: `require_admin` (espelha `require_device`, exige
+      `scope=="admin"`), `POST /admin/login` e `GET /devices`. `auth.py` **não** mudou de
+      assinatura — o token de admin é só `create_token("admin", scope="admin")`, como o 0.1
+      previa; `subject` fixo `"admin"` (single-admin no MVP; multi-tenant é o 2.5).
+      **Decisões tomadas com o usuário (registradas no prd.md §14):** (1) **Fail-closed com
+      `ADMIN_PASSWORD` vazio** — `verify_admin_password` retorna `False` de cara se a senha não
+      foi configurada, então login com admin_password vazio **sempre** dá 401 (evita um admin com
+      senha vazia por omissão de config), em vez de aceitar senha vazia. (2) **Senha em texto puro
+      + `compare_digest`, sem hash** — coerente com o `DEVICE_SHARED_SECRET` em texto que o repo já
+      usa; registrado como dívida nova (prd.md §14 item 13), some no 2.5 (contas de usuário).
+      (3) `DeviceSummary{device_id, config}` **nunca** serializa o `secret` de pareamento — o
+      campo não existe no modelo, então a omissão é por construção, não por filtragem manual.
+      **Achado de contrato verificado de verdade (não assumido):** a verificação oficial diz "sem
+      token → 401", mas o `HTTPBearer(auto_error=True)` histórico do FastAPI devolvia **403** com o
+      header ausente. Conferido no fonte da versão instalada (`fastapi 0.139.0`,
+      `security/http.py:89`): `make_not_authenticated_error` usa `HTTP_401_UNAUTHORIZED` — esta
+      versão já corrige o comportamento antigo, então "sem token → 401" vale sem eu precisar mexer
+      no `auto_error`. Os três status batem: sem token → 401 (bearer), token de device → 403
+      (scope errado, no `require_admin`), token de admin → 200.
+      **Dívida ampliada (não resolvida aqui):** o token de admin usa o **mesmo** `jwt_secret`
+      fraco dos devices (prd.md §14 item 8), então o default `"change-me"` agora também protege o
+      acesso a `GET /devices`. O `pytest` já mostra o sintoma: PyJWT emite `InsecureKeyLengthWarning`
+      (o `JWT_SECRET` de dev tem 23 bytes < 32). Anotado no item 8; enforcement continua pendente.
+      **TDD:** 6 testes em `server/tests/test_admin.py` (TestClient) escritos **antes** do código e
+      vistos falhar primeiro — RED legítimo por feature ausente (`Settings` sem `admin_password`,
+      rotas 404). Cobrem: login senha certa (200 + token que decodifica com `subject="admin"`,
+      `scope="admin"` via `verify_token` real), senha errada (401), `admin_password` vazio (401,
+      fail-closed, inclusive mandando senha vazia), `GET /devices` sem token (401), com token de
+      device (403) e com token de admin (200 + shape com `device_id`/`config` e **sem `secret` em
+      nenhum nível**). Técnica de settings: `settings` é singleton lido no import, mas
+      `verify_admin_password` lê `settings.admin_password` em **runtime** (como `_secret_matches`
+      lê `device_shared_secret`), e `device_store_path` é lido na lifespan — então
+      `monkeypatch.setattr(settings, ...)` antes do `with TestClient(app)` é enxergado pela app
+      (a lifespan recria o store a cada entrada).
+      **Comandos rodados e resultado observado:** `python -m py_compile` nos 6 módulos tocados
+      (`config`, `auth`, `models`, `router`, `devices/store`, `main`) → sem erro. `pytest` da
+      pasta `server/` → **28 passed** (12 de sentences + 10 de transcode + 6 novos de admin; só
+      os `InsecureKeyLengthWarning` da dívida do item 8). Servidor real de pé
+      (`uvicorn server.app.main:app` a partir da raiz, com `ADMIN_PASSWORD` no `server/.env`
+      gitignored) + curl reais contra o `devices.json` de dev (que tinha **5 devices com secret**):
+      `POST /admin/login` senha certa → **200** + `access_token` cujo payload traz
+      `"sub":"admin","scope":"admin"`; senha errada → **401** (`senha de admin inválida`);
+      `GET /devices` sem token → **401** (`Not authenticated`); com o token do login → **200** com
+      os **5 devices e nenhum campo `secret`** no JSON (5 secrets no arquivo, 0 vazados). É o
+      critério oficial do item, observado ao vivo. `server/.env` local ganhou um
+      `ADMIN_PASSWORD` de teste (gitignored, não commitado) — deixa o painel já habilitado para o
+      1.5/1.6.
 
 - [ ] **1.4 Servidor: autorização mista** — trocar guarda `auth_id == device_id` por
       `require_admin_or_device` em `GET/PUT /devices/{id}/config`.

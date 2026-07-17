@@ -385,6 +385,12 @@ chat de texto de teste no app; upload streamado + TTS streamado (latência); sto
    - **Default fraco de `JWT_SECRET`** (`server/app/config.py`): `"change-me"` sem enforcement —
      nada impede subir em produção sem trocar. `.env.example` já avisa; falta uma checagem em
      runtime (ex.: recusar subir/logar warning alto se `JWT_SECRET` continuar no default).
+     **Ampliado no 1.3 (2026-07-17):** o token de admin é assinado com o **mesmo** `jwt_secret`
+     dos devices, então este default fraco agora vale também para o token que dá acesso a `GET
+     /devices` (e, no 1.4, a `GET/PUT` de config de qualquer device). Um `jwt_secret` adivinhável
+     deixa forjar um token `scope="admin"`. O `pytest` do 1.3 já expõe o sintoma: PyJWT emite
+     `InsecureKeyLengthWarning` porque o `JWT_SECRET` de dev tem 23 bytes (< 32). Reforça a
+     prioridade do enforcement de `JWT_SECRET` antes de expor o servidor.
 9. **`device_store_path` relativo ao cwd, não a `server/`** (`server/app/config.py`, achado no
    0.3 ao corrigir o mesmo problema em `env_file`): o default (`./data/devices.json`, também
    fixado assim em `.env`/`.env.example`) resolve contra o cwd do processo. Como o comando
@@ -446,6 +452,18 @@ chat de texto de teste no app; upload streamado + TTS streamado (latência); sto
     fechamento por auth (403/1008) como gatilho de `authenticate()` + `connectWebSocket()`, em vez
     de deixar o reconnect automático repetir o token morto. Relacionado ao item 10 (o `?token=` é o
     mesmo contrato); resolver os dois juntos.
+
+13. **Senha de admin em texto puro** (achado/decisão do 1.3, 2026-07-17). `ADMIN_PASSWORD`
+    (`server/app/config.py`) é comparada em claro por `verify_admin_password` (`server/app/auth.py`)
+    via `hmac.compare_digest` — constante no tempo, mas **sem hash**. Decisão consciente de MVP
+    tomada com o usuário: espelha o padrão já existente do repo (`DEVICE_SHARED_SECRET` também em
+    texto), evita adicionar dependência de hashing (bcrypt/argon2) para um único admin, e o login é
+    **fail-closed** (senha vazia desabilita o admin inteiro, em vez de aceitar senha vazia). A
+    dívida: a senha vive em claro no `.env` e em memória do processo; um vazamento de env/heap a
+    entrega direto. Some sozinha no **2.5** (contas de usuário multi-tenant substituem a senha
+    única) — quando isso chegar, guardar credenciais com hash+salt em vez de texto puro. Enquanto
+    for senha única, não expor o servidor fora da rede local sem antes ao menos endurecer isto
+    junto do `JWT_SECRET` (item 8).
 
 ---
 

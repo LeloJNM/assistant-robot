@@ -38,6 +38,17 @@ class DeviceAuthRequest(BaseModel):
     device_secret: str
 
 
+class AdminLoginRequest(BaseModel):
+    """POST /admin/login — só a senha (single-admin no MVP; multi-tenant é o 2.5)."""
+    password: str
+
+
+class DeviceSummary(BaseModel):
+    """Item de GET /devices — device_id + config, NUNCA o secret de pareamento."""
+    device_id: str
+    config: DeviceConfig
+
+
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
