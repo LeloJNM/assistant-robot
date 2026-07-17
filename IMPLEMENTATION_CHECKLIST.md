@@ -476,8 +476,39 @@
       megabytes para qualquer device (`http.getString()` aloca antes da validação). Continua sendo
       o **prd.md §14 item 11**, para o 1.6.
 
-- [ ] **1.5 Servidor: servir estáticos** — montar `StaticFiles` em `/app`.
+- [x] **1.5 Servidor: servir estáticos** — montar `StaticFiles` em `/app`.
       Verificação: `curl /app/` retorna HTML.
+      Feito em 2026-07-17: `app.mount("/app", StaticFiles(directory=settings.static_dir,
+      html=True), name="app")` em `main.py` (novo import `fastapi.staticfiles`), novo campo
+      `static_dir` na seção HTTP/Estáticos de `config.py` (espelhado em `.env.example` como
+      `STATIC_DIR=` comentado), e um `server/app/static/index.html` **placeholder** do 1.6.
+      Só `main.py`/`config.py` mudaram de código; firmware, `ws/`, `auth.py` e `router.py`
+      intactos; nenhuma dependência nova (`StaticFiles` já vem no fastapi/starlette).
+      **Decisões:** (1) **Diretório em `server/app/static/`** — dentro do pacote `app/`. A URL
+      `/app` e o pacote Python `app/` não têm relação (documentado em comentário para não
+      confundir). (2) **`static_dir` virou `Settings`** no estilo 12-factor dos outros campos,
+      mas com default **absoluto baseado no pacote** (`Path(__file__).resolve().parent /
+      "static"`), **não** cwd-relativo como `device_store_path`: o `StaticFiles` checa a
+      existência do diretório já na **construção** (na subida do app), e `uvicorn
+      server.app.main:app` roda com cwd=raiz do repo — um relativo cairia fora, exatamente o
+      bug de cwd do 0.3 (`env_file`). (3) **`html=True`** para `/app/` servir o `index.html`
+      (requisito da verificação). (4) **Mount por último**, depois de `include_router`, do WS e
+      de `/health`: `/app` é prefixo **disjunto** de todas as rotas (`/health`, `/auth/device`,
+      `/devices`, `/devices/{id}/config`, `/admin/login`, `/esp32/voice`), então não há
+      conflito — a ordem é só convenção do Starlette. Nenhum bug encontrado.
+      **TDD:** 2 testes em `server/tests/test_static.py` (`TestClient`) escritos **antes** e
+      vistos falhar primeiro — RED legítimo por feature ausente (`GET /app/` → 404 antes do
+      mount; o teste de `/health` já passava, provando que o mount não introduziu conflito, não
+      que ele já existia). Cobrem: `/app/` → 200 + `Content-Type` começando com `text/html`;
+      `/health` → 200 + `{"status":"ok"}` (ausência de sombreamento). Sem fixture de settings/
+      store — o teste não depende de `admin_password` nem do `DeviceStore`.
+      **Comandos rodados e resultado observado:** `python -m py_compile server/app/config.py
+      server/app/main.py` → sem erro. `pytest` da pasta `server/` → **40 passed** (38 anteriores
+      + 2 novos; só os `InsecureKeyLengthWarning` da dívida do item 8). Servidor real de pé
+      (`uvicorn server.app.main:app` a partir da raiz) + `curl -i http://localhost:8000/app/` →
+      **200** com `content-type: text/html; charset=utf-8` e o HTML placeholder no corpo (é o
+      critério oficial do item, observado ao vivo); `curl http://localhost:8000/health` →
+      `{"status":"ok"}` seguindo vivo (mount não sombreou a API). Nada de 1.6/1.7 foi tocado.
 
 - [ ] **1.6 PWA de configuração** — login (senha → token no navegador), lista de devices
       (`GET /devices`), editor de config (voz/persona/volume/moderação via `GET/PUT

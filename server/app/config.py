@@ -61,5 +61,13 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8000
 
+    # Estáticos — diretório servido em /app (PWA de config do 1.6). Default
+    # ABSOLUTO baseado no pacote (não no cwd): o StaticFiles checa a existência
+    # do diretório na construção, e `uvicorn server.app.main:app` roda com
+    # cwd=raiz do repo — um caminho relativo cairia fora (mesma lição do
+    # env_file no 0.3). device_store_path pode ser relativo porque é lido tarde;
+    # este não.
+    static_dir: str = str(Path(__file__).resolve().parent / "static")
+
 
 settings = Settings()

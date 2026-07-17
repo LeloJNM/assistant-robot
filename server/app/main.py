@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 from openai import AsyncOpenAI
 
 from .config import settings
@@ -41,6 +42,15 @@ app.add_api_websocket_route("/esp32/voice", voice_endpoint)
 @app.get("/health")
 async def health() -> dict:
     return {"status": "ok"}
+
+
+# Estáticos da PWA de config (1.6) na URL /app; html=True faz /app/ servir o
+# index.html. Atenção: a URL /app e o pacote Python `app/` não têm relação — o
+# mount serve o diretório settings.static_dir (server/app/static/ por default).
+# Montado por último: /app é um prefixo disjunto de todas as rotas de API/WS
+# (/health, /auth/device, /devices, /devices/{id}/config, /admin/login,
+# /esp32/voice), então não há conflito — a ordem é só convenção do Starlette.
+app.mount("/app", StaticFiles(directory=settings.static_dir, html=True), name="app")
 
 
 def main() -> None:
