@@ -258,6 +258,25 @@
 - [ ] 2.4 App nativo + BLE provisioning; barge-in; monitor de bateria (🔁 resolver GPIO do
       BAT_ADC quando o datasheet voltar).
 - [ ] 2.5 Contas de usuário (multi-tenant) substituindo senha admin única.
+- [ ] 2.6 Abstração `VoiceEngine` — seam para trocar o pipeline discreto pelo modo realtime da
+      OpenAI sem reescrever o servidor.
+      Decisão (2026-07-16, brainstorming com o usuário): abstrair o **turno inteiro**
+      (STT+LLM+TTS) atrás de um `Protocol` `VoiceEngine.run_turn(client, device_id, wav_bytes,
+      config, context_provider, moderation, history) -> AsyncIterator[dict]` em novo
+      `pipeline/engine.py` — não só a etapa de LLM, porque a Realtime API da OpenAI substitui os
+      três estágios por um único modelo áudio↔áudio; isolar só `stream_reply()` não teria valor
+      real. `DiscretePipelineEngine` envolve o `run_pipeline` atual sem mudar comportamento;
+      `get_engine(settings.voice_engine)` (novo campo em `Settings`, default `"discrete"`)
+      resolve a implementação em `app.state.engine`; `ws/voice.py` passa a chamar
+      `app.state.engine.run_turn(...)` em vez de importar `run_pipeline` direto.
+      `context_provider`/`moderation` continuam na assinatura mas documentados como opcionais —
+      um `RealtimeEngine` pode não usá-los da mesma forma.
+      Fora de escopo aqui: implementar o `RealtimeEngine` de fato — isso também exige mudar o
+      protocolo WS (hoje é 1 WAV completo por turno; realtime é streaming full-duplex com VAD do
+      servidor) e o firmware. Fica para quando o modo realtime for priorizado.
+      Verificação (quando implementado): `DiscretePipelineEngine` produz os mesmos eventos que
+      `run_pipeline` produzia antes (regressão comportamental zero); testes migram para
+      exercitar via `run_turn`.
 
 ---
 
