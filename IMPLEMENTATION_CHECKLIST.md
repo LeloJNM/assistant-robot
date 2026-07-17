@@ -422,10 +422,59 @@
       `ADMIN_PASSWORD` de teste (gitignored, não commitado) — deixa o painel já habilitado para o
       1.5/1.6.
 
-- [ ] **1.4 Servidor: autorização mista** — trocar guarda `auth_id == device_id` por
+- [x] **1.4 Servidor: autorização mista** — trocar guarda `auth_id == device_id` por
       `require_admin_or_device` em `GET/PUT /devices/{id}/config`.
       Verificação: token de admin consegue `GET/PUT` em qualquer device; token de outro device
       continua bloqueado (403).
+      Feito em 2026-07-17: novo dependency `require_admin_or_device(device_id, credentials)` em
+      `router.py` (espelha `require_device`/`require_admin`), e os dois endpoints trocam
+      `Depends(require_device)` + a checagem manual `if auth_id != device_id` por
+      `Depends(require_admin_or_device)`. Só `router.py` mudou de código; `auth.py` (assinatura),
+      `models.py` e `ws/` intactos.
+      **Decisões tomadas com o usuário (registradas no plano
+      `.claude/plans/vamos-planejar-ainda-n-o-cozy-cascade.md`):**
+      (1) **A regra mora num dependency completo, não repetida nos handlers.** O FastAPI injeta o
+      path param `{device_id}` no próprio dependency, então a decisão inteira (admin passa em
+      qualquer device; device só no próprio id) fica num único ponto auditável e elimina o
+      `if auth_id != device_id` que estava **duplicado idêntico** em GET e PUT (0.1). Alternativa
+      descartada: dependency magro devolvendo `TokenPayload` + o match refeito em cada handler —
+      mantinha a duplicação. Trade-off aceito: acopla ao nome do path param `device_id` (já é a
+      convenção do repo; se um dia divergir, falha alto na **subida** do app, não em runtime
+      silencioso).
+      (2) **Scope desconhecido → 401, não 403** (divergência consciente da matriz do brief, que
+      pedia 403). `verify_token` (`auth.py:55`) já rejeita qualquer scope fora de `(device,admin)`
+      lançando `InvalidTokenError` (→ capturado como `PyJWTError` → 401), **antes** de o guard ver
+      o payload. Forçar 403 exigiria contornar `verify_token` (decodificar sem o whitelist e
+      refazer a checagem de scope no router), duplicando a validação de token com contratos
+      divergentes — dívida, não robustez, para um caso **inalcançável** por `create_token` (tipado
+      com `Scope`): quem forja um JWT com `scope="root"` já forjaria `scope="admin"`. Mantido
+      `verify_token` como fonte única da verdade, seguindo o padrão do 1.3 (verificar o
+      comportamento real e documentar a divergência da expectativa escrita).
+      **TDD:** 10 testes em `server/tests/test_device_config_authz.py` (TestClient, dois devices no
+      `store_file`) escritos **antes** e vistos falhar primeiro — RED legítimo: os dois testes de
+      **admin** davam 403 (o `require_device` antigo recusava o scope admin); os de device-alheio
+      já passavam por preservarem o comportamento existente, então o RED cobre exatamente a
+      capacidade nova (admin em qualquer device). Cobrem a matriz: admin GET/PUT em device alheio →
+      200; device GET/PUT no próprio id → 200 (blinda o auto-config do firmware, 0.5/1.2); device
+      GET/PUT em outro id → 403; sem token → 401; Bearer lixo → 401; JWT forjado com `scope="root"`
+      → 401 (docstring do teste explica a divergência).
+      **Comandos rodados e resultado observado:** `python -m py_compile app/router.py` → sem erro.
+      `pytest` da pasta `server/` → **38 passed** (28 anteriores + 10 novos; só os
+      `InsecureKeyLengthWarning` da dívida do item 8). Servidor real de pé
+      (`uvicorn app.main:app --port 8123`, `ADMIN_PASSWORD` + `DEVICE_STORE_PATH` para um
+      `devices.json` isolado com dois devices `robot-aaa`/`robot-bbb`) + curls reais:
+      - `admin` GET **e** PUT em `robot-bbb` (device que **não** é o dono do token) → **200**; o GET
+        seguinte confirmou que o `PUT {"volume":88}` do admin **persistiu** em `robot-bbb`.
+      - token de `robot-aaa` GET **e** PUT em `robot-bbb` → **403** (device alheio bloqueado).
+      - token de `robot-aaa` GET **e** PUT no próprio `robot-aaa` → **200**.
+      - sem token → **401**.
+      É o critério oficial do item (admin em qualquer device = 200; outro device = 403), observado
+      ao vivo. Nada de 1.5/1.6 foi tocado.
+      **Fora de escopo, registrado e não feito:** o buraco de validação do lado servidor que o 1.2
+      já apontou — `models.py` só limita `volume`, então `vad`/`persona`/`voice`/`moderation_level`
+      seguem sem faixa/tamanho no `PUT`, e agora um **admin** também pode empurrar uma `persona` de
+      megabytes para qualquer device (`http.getString()` aloca antes da validação). Continua sendo
+      o **prd.md §14 item 11**, para o 1.6.
 
 - [ ] **1.5 Servidor: servir estáticos** — montar `StaticFiles` em `/app`.
       Verificação: `curl /app/` retorna HTML.

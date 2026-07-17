@@ -1,9 +1,9 @@
 """API REST: pareamento (/auth/device) e config por device (/devices/{id}/config).
 
-Fase 1 (checklist 1.3/1.4) acrescenta aqui `POST /admin/login` e `GET /devices`, e
-troca `require_device` por um `require_admin_or_device` — usando o mesmo
-`verify_token`/claim de scope já suportado por `auth.py`. Não implementado nesta
-rodada (0.1).
+Fase 1 acrescenta aqui `POST /admin/login` e `GET /devices` (checklist 1.3) e troca
+`require_device` por `require_admin_or_device` em GET/PUT /devices/{id}/config
+(checklist 1.4, autorização mista: admin em qualquer device, device só no próprio) —
+usando o mesmo `verify_token`/claim de scope já suportado por `auth.py`.
 """
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .auth import (
+    TokenPayload,
     authenticate_device,
     create_device_token,
     create_token,
@@ -62,6 +63,30 @@ async def require_admin(
     return payload.subject
 
 
+async def require_admin_or_device(
+    device_id: str,
+    credentials: HTTPAuthorizationCredentials = Depends(_bearer),
+) -> TokenPayload:
+    """Autorização mista para /devices/{device_id}/config (checklist 1.4).
+
+    Admin passa em qualquer device; um device só no próprio id. O FastAPI injeta
+    aqui o path param `device_id`, então a decisão inteira mora neste dependency —
+    os handlers não repetem a checagem.
+
+    401 se o token é inválido/expirado ou tem scope desconhecido (verify_token
+    rejeita antes daqui). 403 se é um device válido tentando OUTRO id.
+    """
+    try:
+        payload = verify_token(credentials.credentials)
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="token inválido ou expirado")
+    if payload.scope == "admin":
+        return payload
+    if payload.subject != device_id:
+        raise HTTPException(status_code=403, detail="device não autorizado")
+    return payload
+
+
 @router.post("/admin/login", response_model=TokenResponse)
 async def admin_login(req: AdminLoginRequest) -> TokenResponse:
     if not verify_admin_password(req.password):
@@ -86,10 +111,10 @@ async def auth_device(req: DeviceAuthRequest, request: Request) -> TokenResponse
 
 @router.get("/devices/{device_id}/config", response_model=DeviceConfig)
 async def get_device_config(
-    device_id: str, request: Request, auth_id: str = Depends(require_device)
+    device_id: str,
+    request: Request,
+    _auth: TokenPayload = Depends(require_admin_or_device),
 ) -> DeviceConfig:
-    if auth_id != device_id:
-        raise HTTPException(status_code=403, detail="device não autorizado")
     return await request.app.state.store.get_config(device_id)
 
 
@@ -98,12 +123,8 @@ async def put_device_config(
     device_id: str,
     update: DeviceConfigUpdate,
     request: Request,
-    auth_id: str = Depends(require_device),
+    _auth: TokenPayload = Depends(require_admin_or_device),
 ) -> DeviceConfig:
-    # MVP: só o próprio device (auto-config). Fase 1 troca require_device por
-    # require_admin_or_device para permitir o app de configuração (checklist 1.4).
-    if auth_id != device_id:
-        raise HTTPException(status_code=403, detail="device não autorizado")
     merged = await request.app.state.store.update_config(device_id, update)
     # Push ao vivo para o device, se estiver conectado.
     await hub.push_config(device_id, merged)
