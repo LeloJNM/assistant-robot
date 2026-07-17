@@ -97,3 +97,20 @@
 #define VAD_SILENCE_MS_DEFAULT       1500   // ms de silêncio contínuo antes do auto-stop
 #define VAD_ENERGY_THRESHOLD_DEFAULT 500    // RMS abaixo disto = silêncio
 #define VAD_GRACE_PERIOD_MS          800    // ignora silêncio nos primeiros N ms (eco do beep)
+
+/* --- VAD: faixas aceitas de config remota (validadas em applyConfigJson) ---
+ * VadConfig (server/app/models.py) declara silence_ms/threshold como `int` puro,
+ * sem ge/le — o servidor aceita e propaga 0 ou 10^9. Para estes dois campos o
+ * device não é defesa em profundidade, é a única defesa.
+ *
+ * silence_ms: abaixo de 200 corta no meio da fala (pausa natural entre palavras
+ *   é 200-500 ms); acima de 10 s o buffer de MAX_RECORD_SECS enche antes de o VAD
+ *   disparar, e o knob vira mentira.
+ * threshold: RMS de int16 satura em ~32767. 0 torna todo chunk "voz", o que trava
+ *   o auto-stop tanto quanto um valor alto demais torna tudo "silêncio" — as duas
+ *   pontas caem no mesmo lugar (grava até encher). 50 fica sob o ruído de fundo.
+ */
+#define VAD_SILENCE_MS_MIN           200
+#define VAD_SILENCE_MS_MAX           10000
+#define VAD_THRESHOLD_MIN            50
+#define VAD_THRESHOLD_MAX            10000

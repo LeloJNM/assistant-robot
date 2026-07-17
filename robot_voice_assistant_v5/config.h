@@ -16,6 +16,20 @@
 
 #define NVS_NAMESPACE "robot"
 
+/* --- Tetos de tamanho dos campos que o device só cacheia ---
+ * voice/persona/moderation_level não mudam o comportamento local (o servidor os
+ * resolve no pipeline), então o risco deles não é semântico, é de memória: NVS
+ * limita strings a ~4000 bytes e o buffer do push WS a 4096. Um teto explícito
+ * evita depender do putString falhar em silêncio.
+ *
+ * Sem validação de enum de propósito: fixar a lista de vozes da OpenAI (ou
+ * kids/teen/off) aqui acoplaria o firmware ao catálogo do servidor — voz nova
+ * exigiria reflash de um valor que o device sequer lê.
+ */
+#define CFG_VOICE_MAX_CHARS      32
+#define CFG_MOD_LEVEL_MAX_CHARS  16
+#define CFG_PERSONA_MAX_CHARS    2000
+
 struct RobotConfig {
   // --- Rede / servidor ---
   // Não vêm do servidor: o DeviceConfig não tem esses campos (ver applyConfigJson).
@@ -79,5 +93,18 @@ bool consumeProvisioningRequest();
  * inválido podia derrubar a rede do device (dívida registrada no item 1.2 do
  * checklist). Removido de propósito: reprovisionar rede é trabalho do
  * PROVISIONING (1.1), não de um push de config.
+ *
+ * Validação (item 1.2), por campo — um push parcial ruim não descarta o que veio
+ * bom junto, espelhando o PUT parcial do DeviceConfigUpdate:
+ *   - tipo errado  -> campo ignorado, valor atual mantido (não há intenção a
+ *                     inferir de "abc", e inferir era o bug: as<uint8_t>("abc")
+ *                     devolve 0 e mutava o device);
+ *   - fora da faixa -> clampado para o limite mais próximo (a intenção é clara).
+ *
+ * É isto que faz o rollback: valor inválido nunca chega ao `cfg`, então nunca
+ * chega ao NVS — o NVS *é* a última config boa, por construção. Divergência
+ * consciente do prd.md §6.1, que descreve "manter última config boa" como uma
+ * segunda cópia: uma cópia só poderia restaurar de um estado que a validação
+ * torna inalcançável, e custaria a reescrita de NVS que o 0.5 removeu.
  */
 bool applyConfigJson(JsonObjectConst obj);

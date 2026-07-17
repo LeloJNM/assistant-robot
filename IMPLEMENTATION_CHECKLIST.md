@@ -270,12 +270,100 @@
       este contador é só de Wi-Fi e zera a cada boot. Também não testado: os gatilhos 2 (5 falhas)
       e 3 (long-press de 10 s) foram exercitados só por leitura de código; a verificação oficial
       do item é o gatilho 1, que é o que foi validado na placa.
-
-- [ ] **1.2 Firmware: rollback de config** — validar antes de persistir; manter última config
+ 
+- [x] **1.2 Firmware: rollback de config** — validar antes de persistir; manter última config
       boa; cair em `PROVISIONING` após N boots falhos com config nova (dívida já registrada no
       `ESTADO_E_ROADMAP.md` arquivado: hoje um push de URL/Wi-Fi inválido pode travar o device).
       Verificação: push de config propositalmente inválida não trava o device (cai em
       provisioning ou reverte sozinho).
+      Feito em 2026-07-17: validação campo a campo em `applyConfigJson` (`config.cpp`), dois
+      helpers novos (`readClampedInt`, `readCappedString`) e as faixas em `pins.h`
+      (`VAD_SILENCE_MS_MIN/MAX` 200..10000, `VAD_THRESHOLD_MIN/MAX` 50..10000) e `config.h`
+      (`CFG_VOICE_MAX_CHARS` 32, `CFG_MOD_LEVEL_MAX_CHARS` 16, `CFG_PERSONA_MAX_CHARS` 2000).
+      Nenhum arquivo novo, nenhuma lib nova, `server/` intocado.
+      **Decisões tomadas com o usuário (todas registradas no prd.md §6.1/§14.3):**
+      (1) **O contador de N boots falhos ficou fora de escopo, justificado** — não é preguiça, é
+      que ele contaria uma falha que não tem como acontecer. Levantamento campo a campo: `voice`/
+      `persona`/`moderation_level` são cache que o device nunca lê; `volume` só vai ao ES8311;
+      `vad` só orienta a `taskMic`, e as duas pontas de falha (threshold 0 = tudo é voz; threshold
+      alto = nada é voz) caem no **mesmo** teto local de `MAX_RECORD_SECS` (15 s) + 
+      `LISTEN_TIMEOUT_MS` (30 s) — degrada, não trava. O caminho que brickava de verdade era
+      `server_url`/`wifi_ssid`/`wifi_pass`, e o **0.5 já o removeu**. Volta ao escopo se um campo
+      futuro do `DeviceConfig` passar a afetar o boot.
+      (2) **Nenhuma "segunda cópia" de última config boa** (nem chaves espelhadas, nem blob, nem
+      namespace `robot_bak`): como a validação roda antes de qualquer escrita, valor inválido nunca
+      chega ao NVS, então **o NVS já é a última config boa, por construção**. Uma cópia só
+      restauraria de um estado que a validação torna inalcançável, e custaria a reescrita de NVS
+      que o 0.5 removeu de propósito. Divergência consciente do prd.md §6.1, que descrevia "manter
+      última config boa" como um mecanismo separado.
+      (3) **Política de coerção: tipo errado ignora o campo, fora da faixa clampa** — por campo, não
+      o push inteiro, espelhando o PUT parcial do `DeviceConfigUpdate` (um `threshold` ruim não
+      descarta um `volume` bom no mesmo payload).
+      (4) **Sem validação de enum** para `voice`/`moderation_level`: fixar o catálogo da OpenAI no
+      firmware exigiria reflash a cada voz nova, para campos que o device sequer lê. Só teto de
+      tamanho, que é o risco real (memória/NVS).
+      **Bugs reais encontrados (2, os dois em `applyConfigJson` do 0.5, ambos persistentes no NVS):**
+      (1) **`{"volume":"abc"}` mutava o device.** Não havia checagem de tipo e
+      `as<uint8_t>("abc")` devolve **0** — volume 0, salvo no NVS, sobrevivendo ao reboot.
+      (2) **`{"volume":-5}` virava volume máximo.** `as<uint8_t>(-5)` estoura para **251**, e o
+      clamp de `VOLUME_MAX` então "corrigia" 251 para **100**. A ordem era o bug: ler no tipo de
+      destino antes do range-check. Corrigido lendo em `int64_t` com sinal → range-check → clamp →
+      só então estreitar. `int64_t` (não `int32_t`) também deixa um `silence_ms` de 10^10 ser
+      clampado como o número que é, em vez de recusado como "não é inteiro" por não caber.
+      **Achado de ambiente (não é bug do 1.2, mas bloqueava o teste):** `BOOT_DEVICE_SECRET` do
+      `secrets.h` (`2da859d6…`) **nunca bateu** com `DEVICE_SHARED_SECRET` do `server/.env`
+      (`VFPrwTZK…`) → `POST /auth/device` → **401**. O 1.1 não pegou porque o servidor não estava
+      de pé no teste dele (`[AUTH] Response code: -1`); esta foi a primeira vez que a auth do
+      device rodou contra um servidor vivo. Corrigido no `secrets.h` local (gitignored, não é
+      mudança de código) + rebuild com `--clean`.
+      **Comandos rodados e resultado observado:**
+      `arduino-cli compile --clean --fqbn esp32:esp32:esp32s3:PSRAM=opi,PartitionScheme=huge_app,CDCOnBoot=cdc`
+      → **0 erros, 0 warnings**, 49% da flash (1.566.311 B), 17% da RAM. `--clean` obrigatório: o
+      1.1 mostrou que sem ele o `secrets.h` velho fica no binário — e este item mudou o `secrets.h`.
+      Placa real na COM3 + `uvicorn` real na LAN (192.168.0.7:8000), device `robot-382685`:
+      - **Faixa inválida via `PUT` real** (o servidor aceita: `VadConfig` não tem `ge`/`le`) →
+        `PUT {"vad":{"threshold":0}}` → HTTP 200 → serial:
+        `[CFG] Campo "vad.threshold"=0 fora da faixa [50..10000] -> clampado para 50`.
+        `silence_ms:99999999` → clampado para 10000. `silence_ms:1` → clampado para 200.
+        `persona` de 3000 chars → `ignorado: 3000 chars excede o teto de 2000`.
+        `moderation_level` de 100 chars → `ignorado: 100 chars excede o teto de 16`.
+        Device seguiu em `IDLE`, heap estável (~92 KB), e um push válido seguinte
+        (`volume:65, mod:teen`) **aplicou normalmente** — a validação não engessa config boa.
+      - **Reboot com a config do servidor propositalmente envenenada** (`threshold:0`,
+        `silence_ms:99999999` persistidos no `devices.json`) → `[CFG] Loaded: … vad(sil=1500,thr=500)`
+        (o NVS tinha o último valor bom) → config-fetch do boot clampou para 10000/50 →
+        `[STATE] SETUP -> IDLE`. **É o critério do item, observado ao vivo: config inválida não
+        travou o device, e ele reverteu sozinho.**
+      - **Tipo inválido:** não alcançável pelo servidor real — todo campo do `DeviceConfig` tem no
+        Pydantic exatamente o tipo que o firmware espera, e `volume:"abc"` / `-5` / `150` são
+        barrados com **422** (verificado; ou seja, para `volume` o device é mesmo defesa em
+        profundidade). Para não deixar esse ramo verificado só por leitura, subi um **servidor de
+        mentira** na mesma porta servindo `{"volume":"abc", "voice":12345,
+        "persona":["nao","sou","string"], "moderation_level":true,
+        "vad":{"silence_ms":"muito","threshold":3.7}}` no config-fetch e reiniciei o device →
+        os 6 campos `ignorado: nao e um inteiro` / `nao e uma string`, **`Vol: 70%` intacto vindo
+        do NVS** (antes do fix seria 0 = mudo), nenhum `Saved to NVS` (nada mudou → nenhuma escrita
+        à toa, comportamento do 0.5 preservado), e o device chegou ao Stage 6. O float `3.7` foi
+        recusado como "não é um inteiro", confirmando que `is<int64_t>()` não aceita float.
+      - **Volta ao servidor real** → `[AUTH] 200`, `[CFG] 200` **sem nenhuma linha de clamp**
+        (config válida passa intacta), `[WS] Connected`, `SETUP -> IDLE`, `Vol: 70%`.
+      **Observações que não viraram mudança:** (a) o servidor persiste o valor inválido e o
+      `push_config` reenvia o `DeviceConfig` inteiro a cada push, então o device re-clampa toda vez
+      e servidor/device divergem em silêncio (servidor acha 1, device faz 200) — logado no serial,
+      sem canal de report-back para corrigir; registrado dentro do **prd.md §14 item 11**, já que
+      some sozinho quando o servidor validar na origem. (b) ao trocar o servidor de mentira pelo
+      real, o device ficou preso em `[WS] Disconnected` + `403` reusando o token falso até um reset
+      — é a dívida "reconexão sem reuso de JWT" herdada do v4, que **existia só no
+      `ESTADO_E_ROADMAP.md` arquivado e num comentário de código, sem registro no prd.md**;
+      reproduzida por acidente aqui e agora registrada como **prd.md §14 item 12**.
+      **Fora de escopo, registrado e não feito:** o contador de N boots falhos (justificativa
+      acima); e o buraco do lado servidor que este item expôs — `models.py` só limita `volume`,
+      então `vad`/`persona`/`voice`/`moderation_level` continuam aceitos sem faixa nem tamanho pelo
+      `PUT`, e uma `persona` de megabytes ainda é alocada em `http.getString()` **antes** da
+      validação rodar (o teto protege o NVS, não o heap; o push WS já tem teto de 4096, o fetch REST
+      não). Registrado como **prd.md §14 item 11** para resolver junto do 1.4/1.6. Também não
+      exercitado: um **ciclo de voz completo** com a config clampada (exige alguém falando com a
+      placa) — o item verifica rollback, não voz, e o 0.7 já cobre o ciclo.
 
 - [ ] **1.3 Servidor: auth de admin** — `ADMIN_PASSWORD` em `config.py`/`.env`,
       `POST /admin/login` → JWT com claim de admin real, `GET /devices` (lista via

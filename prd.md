@@ -190,6 +190,27 @@ entrar na rede** sem reflashar `secrets.h`.
 - **Segurança de rollback (dívida do roadmap §4):** validar config antes de persistir; manter
   **última config boa**; após N boots falhos com config nova, **cair para provisioning** em vez de
   travar. Um push WS com URL/Wi-Fi inválido não pode "brickar" o device.
+  > **Implementado em 2026-07-17 (1.2) com duas divergências deliberadas:**
+  >
+  > 1. **Não existe uma segunda cópia de "última config boa".** A validação roda antes de qualquer
+  >    escrita, campo a campo (`applyConfigJson`, `robot_voice_assistant_v5/config.cpp`), então um
+  >    valor inválido nunca chega ao `cfg` e nunca chega ao NVS — **o NVS *é* a última config boa,
+  >    por construção**. Uma cópia espelhada só poderia restaurar de um estado que a validação
+  >    torna inalcançável, e custaria a reescrita de NVS que o 0.5 removeu de propósito.
+  > 2. **O contador de N boots falhos não foi implementado** (fora de escopo, justificado). O que
+  >    o push de config alcança hoje — `volume`, `voice`, `persona`, `moderation_level`, `vad` —
+  >    **não participa do boot**: os três primeiros são cache que o device não lê, `volume` só vai
+  >    ao ES8311, e `vad` só orienta a `taskMic`, cujas duas pontas de falha (threshold 0 = tudo é
+  >    voz; threshold alto = nada é voz) já caem no mesmo teto local de `MAX_RECORD_SECS` (15 s) e
+  >    `LISTEN_TIMEOUT_MS` (30 s). O caminho que de fato brickava era `server_url`/`wifi_ssid`/
+  >    `wifi_pass` em `applyConfigJson`, e o **0.5 já o removeu** (o servidor nunca enviou esses
+  >    campos — era código morto). Um contador contaria uma falha sem como acontecer. **Volta ao
+  >    escopo se algum campo futuro do `DeviceConfig` passar a afetar o boot.**
+  >
+  > Política de validação: **tipo errado → campo ignorado** (não há intenção a inferir de `"abc"`);
+  > **fora da faixa → clampado** para o limite mais próximo. Por campo, não o push inteiro,
+  > espelhando o PUT parcial do `DeviceConfigUpdate` — um `threshold` ruim não descarta um `volume`
+  > bom no mesmo payload. Faixas em `pins.h` (`VAD_*_MIN/MAX`) e `config.h` (`CFG_*_MAX_CHARS`).
 
 ---
 
@@ -335,7 +356,14 @@ chat de texto de teste no app; upload streamado + TTS streamado (latência); sto
 1. **Datasheet ausente** — a validação de HW da Fase 2 não é reconferível até o PDF voltar (§3).
 2. **Nada rodou ainda** — v4 e servidor escritos, não executados; nomes de modelos/preços OpenAI a
    confirmar ao rodar.
-3. **Config rollback** — sem validação, um push de config ruim pode travar o device (§6.1).
+3. ~~**Config rollback**~~ — **resolvido em 2026-07-17 (item 1.2):** `applyConfigJson` valida
+   campo a campo antes de persistir (tipo errado ignora, fora da faixa clampa), então o NVS nunca
+   recebe valor inválido e é, por construção, a última config boa (§6.1). O contador de N boots
+   falhos ficou **fora de escopo, justificado** — nenhum campo alcançável por push participa do
+   boot desde que o 0.5 removeu `server_url`/`wifi_ssid`/`wifi_pass`. Verificado na placa com push
+   de faixa inválida (`threshold:0`, `silence_ms:99999999`) e, via servidor de mentira, com tipos
+   inválidos (`volume:"abc"`): o device clampou/ignorou, seguiu para `IDLE` e manteve o valor bom
+   do NVS. Ver item 11 para o buraco que sobrou, do lado servidor.
 4. **Divergências de HW** (BAT_ADC, nº de LEDs/mics, N16R8) a resolver antes de features de HW.
 5. **Evolução de auth do app** — senha admin única → contas de usuário quando houver multi-tenant.
 6. **Segurança TLS** — `setInsecure()` e `BOOT_DEVICE_SECRET` no binário são dívidas de produção.
@@ -380,6 +408,44 @@ chat de texto de teste no app; upload streamado + TTS streamado (latência); sto
 
     Os outros dois achados do mesmo push (`setInsecure()` e transporte em texto puro) são o item 6
     e o fluxo de dev em LAN documentado — conhecidos, sem ação nova.
+
+11. **`models.py` valida bem menos do que o contrato sugere** (achado do 1.2, ao escrever a
+    validação do firmware). `DeviceConfig`/`DeviceConfigUpdate` só limitam `volume`
+    (`ge=0, le=100`). `VadConfig.silence_ms`/`threshold` são `int` puro, e `voice`/`persona`/
+    `moderation_level` são `str` puro — sem `Literal`, sem `max_length`. Confirmado ao vivo: um
+    `PUT {"vad":{"threshold":0,"silence_ms":99999999}}` e uma `persona` de 3000 chars retornam
+    **200** e são persistidos e propagados por `hub.push_config`. Consequências:
+    - Para esses campos o device **não é defesa em profundidade, é a única defesa** — ao contrário
+      de `volume`, cujo abuso o Pydantic barra com 422 (verificado). O 1.2 fechou o lado do device;
+      o lado servidor continua aceitando lixo e servindo lixo para qualquer outro cliente (a PWA
+      do 1.6, por exemplo).
+    - **Risco de heap não coberto pelo 1.2:** uma `persona` de megabytes é alocada em
+      `http.getString()` (`net.cpp`, `fetchDeviceConfig`) **antes** de a validação rodar. O teto de
+      `CFG_PERSONA_MAX_CHARS` protege o NVS, não essa alocação. O caminho do push WS já tem teto
+      (4096 bytes em `handleTextMessage`); o do config-fetch REST não tem.
+    - **Divergência silenciosa servidor↔device:** o servidor persiste o valor inválido e o
+      `push_config` reenvia o `DeviceConfig` inteiro a cada push, então o device re-clampa toda vez
+      e os dois passam a discordar sem ninguém saber (servidor acha `silence_ms=1`, device faz
+      200). O device loga, mas não há canal de report-back. Sai de graça quando o servidor validar
+      na origem — é consequência deste item, não um item separado.
+    Corrigir na origem (`max_length` em `persona`/`voice`/`moderation_level`, `Literal` em
+    `moderation_level`, `ge`/`le` em `VadConfig` batendo com `VAD_*_MIN/MAX` de `pins.h`) —
+    idealmente junto do 1.4/1.6, que é quando a PWA passa a escrever esses campos de verdade.
+
+12. **Reconexão sem reuso de JWT — o device só re-autentica no boot.** Dívida herdada do v4
+    (listada no `archive/robot_voice_assistant_v4/ESTADO_E_ROADMAP.md` e comentada em
+    `robot_voice_assistant_v5/robot_voice_assistant_v5.ino`), mas **nunca registrada aqui** e
+    **observada ao vivo pela primeira vez no 1.2**: o `webSocket.setReconnectInterval(3000)` refaz
+    o handshake indefinidamente com o **mesmo token na URL**. Se o token não valer mais, o servidor
+    recusa e o device entra em loop fechado — reproduzido nesta sessão com um token inválido:
+    `[WS] Disconnected` a cada 3 s contra `WebSocket /esp32/voice?token=… 403`, sem sair sozinho
+    até um reset físico. O `loop()` do `.ino` só re-autentica quando o **Wi-Fi** cai
+    (`WiFi.status() != WL_CONNECTED`); um token vencido com Wi-Fi saudável não dispara nada.
+    Com `jwt_ttl_seconds` em 7 dias o gatilho natural é raro, o que torna isto uma bomba-relógio de
+    "o robô parou depois de uma semana ligado" em vez de um bug visível no dia. Correção: tratar
+    fechamento por auth (403/1008) como gatilho de `authenticate()` + `connectWebSocket()`, em vez
+    de deixar o reconnect automático repetir o token morto. Relacionado ao item 10 (o `?token=` é o
+    mesmo contrato); resolver os dois juntos.
 
 ---
 
