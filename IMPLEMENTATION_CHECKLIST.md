@@ -510,10 +510,64 @@
       critério oficial do item, observado ao vivo); `curl http://localhost:8000/health` →
       `{"status":"ok"}` seguindo vivo (mount não sombreou a API). Nada de 1.6/1.7 foi tocado.
 
-- [ ] **1.6 PWA de configuração** — login (senha → token no navegador), lista de devices
+- [x] **1.6 PWA de configuração** — login (senha → token no navegador), lista de devices
       (`GET /devices`), editor de config (voz/persona/volume/moderação via `GET/PUT
       /devices/{id}/config`), manifest + service worker, tema claro/escuro.
       Verificação: fluxo completo no navegador — login, listar, editar, salvar.
+      Feito em 2026-07-17: HTML/CSS/JS vanilla em `server/app/static/` (substituindo o
+      `index.html` placeholder do 1.5) + `app.js`, `styles.css`, `manifest.webmanifest`,
+      `sw.js`, `icons/` e o gerador `server/scripts/gen_pwa_icons.py`. **Zero mudança em
+      Python** (o `StaticFiles(html=True)` do 1.5 já serve tudo; `test_static.py` segue
+      verde), **nenhuma dependência nova**, `archive/` intocado. Spec em
+      `docs/superpowers/specs/2026-07-17-pwa-config-design.md` (brainstorming com o usuário).
+      **Decisões tomadas com o usuário (via superpowers:brainstorming):**
+      (1) **Token JWT em `localStorage`** (chave `robot_admin_token`) — melhor UX p/ admin único
+      na LAN; trade-off de XSS aceito conscientemente e registrado como **prd.md §14 item 14**.
+      (2) **Service worker: precache do shell (cache-first) + network-only na API** — SW em
+      `/app/sw.js` (escopo `/app/`); `/admin/login`, `/devices`, `/devices/{id}/config` nunca
+      cacheadas (POST/PUT saem cedo por método; os GET de API não estão sob `/app/`, logo não são
+      interceptados). (3) **Campos: dropdowns + "Outra…" na voz** (moderação kids/teen/adult/off;
+      voz = catálogo comum da OpenAI com escape de texto livre; persona em textarea com contador;
+      volume em slider), espelhando os tetos do firmware (voz 32, mod 16, persona 2000 do item
+      1.2) como **validação de UX/defesa em profundidade** — não substitui a validação do servidor
+      (§14 item 11). (4) **VAD fora do editor** (escopo é voz/persona/volume/moderação); o `PUT`
+      continua aceitando `vad`, só não é exposto. **Sem fontes/CDN externos** (o shell precisa
+      funcionar offline no precache): tipografia do sistema, com **monospace p/ identidade de
+      máquina** (device IDs, valores) pareado com sans; acento violeta ecoando o LED do device; o
+      elemento-assinatura é um **medidor de nível (VU meter)** representando o volume, no card e no
+      editor. Tema por `prefers-color-scheme` + toggle manual persistido.
+      **Bug real encontrado e corrigido (1):** o comentário de bloco do `sw.js` continha a string
+      `/devices/*/config` — a sequência `*/` **fechava o comentário de bloco mais cedo** e quebrava
+      o parse do service worker inteiro (a PWA não registraria, sem funcionamento offline nem
+      instalação). Pego pelo `node --check` (não seria visível sem executar/parsear o SW).
+      Reescrito para `/devices/{id}/config`; `node --check` passou. É a mesma lição das rodadas
+      anteriores — a verificação que executa de verdade acha o que a leitura não acha.
+      **Comandos rodados e resultado observado** (servidor real `uvicorn server.app.main:app` a
+      partir da raiz, `ADMIN_PASSWORD` no `server/.env` gitignored, `data/devices.json` com 5
+      devices reais — cada um com `secret`):
+      - Assets: `curl` em `/app/`, `/app/app.js`, `/app/styles.css`, `/app/manifest.webmanifest`,
+        `/app/sw.js`, `/app/icons/icon-192.png` → todos **200**.
+      - Contrato via curl: login senha errada → **401**; senha certa → token; `GET /devices` sem
+        token → **401**; com token → **5 devices e 0 `secret`** no payload (5 secrets no arquivo,
+        nenhum vazado). PUT parcial `{moderation_level:teen, voice:ash, volume:55}` → **200** com o
+        `DeviceConfig` mesclado (**persona e vad preservados** — parcial não apaga o que não veio);
+        `GET` seguinte **refletiu**; restaurado o original (kids/marin/70) → 200.
+      - `node --check` em `app.js`/`sw.js` (após o fix) → OK; cruzamento dos **25 IDs** que o JS
+        busca contra os do HTML → todos existem (sem `null.addEventListener`); manifest parseia
+        (`scope /app/`, 3 ícones); ícones PNG válidos (conferidos visualmente).
+      - **Confirmação no navegador (pelo usuário — a verificação oficial do item):** login errado
+        → erro visível, certo → lista os robôs; editar voz/moderação/volume/persona → salvar →
+        **persistiu inclusive após deslogar e logar de novo**; tema claro/escuro alternando; e a
+        PWA apareceu como **instalável na barra de endereço** (navegador base Firefox). Fluxo
+        completo (login → listar → editar → salvar) observado ao vivo.
+      **Fora de escopo, registrado e não feito:** o buraco de validação server-side do `PUT`
+      (`models.py` só limita `volume`) **segue aberto** — a PWA valida os tetos no browser, mas é
+      defesa de UX, não de servidor; atualizado o **prd.md §14 item 11** com a nota do 1.6. Novas
+      dívidas registradas: token em `localStorage`/XSS (**§14 item 14**). Também não feito (fora
+      do escopo do item): adicionar `data/` ao `.gitignore` (a pasta `data/devices.json` com
+      secrets está fora do `.gitignore` hoje — risco de commit acidental num `git add -A`, avisado
+      ao usuário). O 1.7 (ponta-a-ponta com hardware: mudança na PWA chegando ao device via push
+      WS e persistindo no reboot) é o próximo e não foi tocado.
 
 - [ ] **1.7 Teste ponta-a-ponta do plano de controle** — device novo sobe SoftAP → provisiona
       Wi-Fi pelo celular → conecta → admin loga na PWA → muda config → chega ao vivo no device

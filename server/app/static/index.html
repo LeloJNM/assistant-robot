@@ -1,19 +1,136 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-theme="">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Robô Tutor — placeholder</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Painel — Robô Tutor</title>
+  <meta name="description" content="Configuração dos robôs tutores da sala.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e0f13" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <!--
-    PLACEHOLDER do item 1.5 do IMPLEMENTATION_CHECKLIST.md.
-    Existe só para a verificação `curl /app/` retornar HTML e para dar um alvo
-    ao mount de StaticFiles. A PWA de configuração de verdade (login, lista de
-    devices, editor de config, manifest, service worker, tema) é o item 1.6 e
-    substitui este arquivo.
-  -->
-  <h1>Robô Tutor — servidor no ar</h1>
-  <p>Placeholder de estáticos (checklist 1.5). A PWA de configuração chega no item 1.6.</p>
+  <!-- Feedback efêmero (salvar, erros de rede) -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- ───────────────────────── LOGIN ───────────────────────── -->
+  <section id="view-login" class="view view-login">
+    <form id="login-form" class="login-card" novalidate>
+      <div class="brand brand-lg" aria-hidden="true">
+        <span class="meter-mark"><i></i><i></i><i></i><i></i><i></i></span>
+      </div>
+      <p class="eyebrow">Painel de controle</p>
+      <h1 class="login-title">Robô Tutor</h1>
+      <p class="login-sub">Entre para configurar os robôs da sala.</p>
+
+      <label class="field">
+        <span class="field-label">Senha de admin</span>
+        <input id="login-password" class="input" type="password" name="password"
+               autocomplete="current-password" required autofocus>
+      </label>
+
+      <p id="login-error" class="form-error" role="alert" hidden></p>
+      <button id="login-submit" class="btn btn-primary btn-block" type="submit">Entrar</button>
+    </form>
+  </section>
+
+  <!-- ───────────────────────── LISTA ───────────────────────── -->
+  <section id="view-list" class="view" hidden>
+    <header class="topbar">
+      <div class="brand">
+        <span class="meter-mark meter-mark-sm" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="brand-name">Robô Tutor</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="theme-toggle" class="btn btn-ghost btn-icon" type="button"
+                title="Alternar tema" aria-label="Alternar tema claro/escuro">
+          <span class="theme-icon"></span>
+        </button>
+        <button id="logout" class="btn btn-ghost" type="button">Sair</button>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <div class="list-head">
+        <h2 class="section-title">Robôs</h2>
+        <button id="refresh" class="btn btn-ghost btn-sm" type="button">Atualizar</button>
+      </div>
+      <div id="device-grid" class="device-grid" aria-busy="true"></div>
+    </main>
+  </section>
+
+  <!-- ───────────────────────── EDITOR ───────────────────────── -->
+  <section id="view-editor" class="view" hidden>
+    <header class="topbar">
+      <button id="editor-back" class="btn btn-ghost" type="button">&larr; Robôs</button>
+      <div class="topbar-actions">
+        <button id="theme-toggle-2" class="btn btn-ghost btn-icon" type="button"
+                title="Alternar tema" aria-label="Alternar tema claro/escuro">
+          <span class="theme-icon"></span>
+        </button>
+      </div>
+    </header>
+
+    <main class="wrap wrap-narrow">
+      <p class="eyebrow">Configuração do robô</p>
+      <h2 id="editor-id" class="editor-id mono"></h2>
+
+      <form id="config-form" class="config-form" novalidate>
+        <!-- Volume: medidor-assinatura + range acessível -->
+        <div class="field">
+          <div class="field-row">
+            <span class="field-label">Volume</span>
+            <span id="volume-value" class="mono field-value">70</span>
+          </div>
+          <div id="volume-meter" class="volume-meter" aria-hidden="true"></div>
+          <input id="volume" class="range" type="range" min="0" max="100" step="1"
+                 value="70" aria-label="Volume" aria-valuetext="70 por cento">
+        </div>
+
+        <!-- Voz -->
+        <div class="field">
+          <label class="field-label" for="voice-select">Voz</label>
+          <select id="voice-select" class="input"></select>
+          <input id="voice-custom" class="input voice-custom" type="text"
+                 placeholder="Nome da voz (catálogo OpenAI)" maxlength="32" hidden>
+          <p class="field-hint">Vozes do catálogo da OpenAI. Use “Outra…” para uma voz nova.</p>
+          <p id="voice-error" class="form-error" role="alert" hidden></p>
+        </div>
+
+        <!-- Moderação -->
+        <div class="field">
+          <label class="field-label" for="moderation">Moderação</label>
+          <select id="moderation" class="input">
+            <option value="kids">Crianças (mais restrita)</option>
+            <option value="teen">Adolescentes</option>
+            <option value="adult">Adultos</option>
+            <option value="off">Desligada</option>
+          </select>
+          <p class="field-hint">Nível do filtro de conteúdo aplicado às respostas.</p>
+        </div>
+
+        <!-- Personalidade -->
+        <div class="field">
+          <div class="field-row">
+            <label class="field-label" for="persona">Personalidade</label>
+            <span id="persona-count" class="mono field-value">0 / 2000</span>
+          </div>
+          <textarea id="persona" class="input textarea" rows="6" maxlength="2000"></textarea>
+          <p class="field-hint">Instrução que define o tom e o comportamento do robô.</p>
+          <p id="persona-error" class="form-error" role="alert" hidden></p>
+        </div>
+
+        <div class="form-actions">
+          <button id="config-save" class="btn btn-primary" type="submit">Salvar</button>
+          <span id="editor-status" class="editor-status" aria-live="polite"></span>
+        </div>
+      </form>
+    </main>
+  </section>
+
+  <script src="app.js"></script>
 </body>
 </html>

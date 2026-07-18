@@ -437,6 +437,12 @@ chat de texto de teste no app; upload streamado + TTS streamado (latência); sto
     Corrigir na origem (`max_length` em `persona`/`voice`/`moderation_level`, `Literal` em
     `moderation_level`, `ge`/`le` em `VadConfig` batendo com `VAD_*_MIN/MAX` de `pins.h`) —
     idealmente junto do 1.4/1.6, que é quando a PWA passa a escrever esses campos de verdade.
+    **Atualizado no 1.6 (2026-07-17):** a PWA já é o cliente que escreve esses campos, e ela
+    valida os tetos no browser (voz ≤ 32, moderação ≤ 16, persona ≤ 2000, espelhando `pins.h`/
+    `config.h` do firmware) e bloqueia o submit fora da faixa. Mas isso é **defesa de UX**, não
+    de servidor: um cliente que fale direto com o `PUT` (curl, outro app) continua passando lixo.
+    O buraco de origem em `models.py` **segue aberto** — o 1.6 conscientemente não o fechou (o
+    item era só a PWA, sem tocar em Python). Resolver na próxima rodada que mexer no servidor.
 
 12. **Reconexão sem reuso de JWT — o device só re-autentica no boot.** Dívida herdada do v4
     (listada no `archive/robot_voice_assistant_v4/ESTADO_E_ROADMAP.md` e comentada em
@@ -464,6 +470,19 @@ chat de texto de teste no app; upload streamado + TTS streamado (latência); sto
     única) — quando isso chegar, guardar credenciais com hash+salt em vez de texto puro. Enquanto
     for senha única, não expor o servidor fora da rede local sem antes ao menos endurecer isto
     junto do `JWT_SECRET` (item 8).
+
+14. **Token de admin em `localStorage`** (decisão consciente do 1.6, 2026-07-17). A PWA de
+    config (`server/app/static/app.js`) guarda o JWT de admin em `localStorage` (chave
+    `robot_admin_token`), não em cookie `HttpOnly`. Escolha tomada com o usuário: persistência
+    entre refresh/reinício do navegador é a melhor UX para o admin único na LAN, e mantém o
+    login puramente client-side (sem sessão no servidor, coerente com o JWT stateless já usado).
+    A dívida: `localStorage` é legível por qualquer JavaScript na origem, então um **XSS** na PWA
+    entregaria o token — reutilizável pelo `jwt_ttl_seconds` (7 dias, item 8). Mitigações já no
+    lugar: a PWA é mesma-origem sem dependências/CDN externas (superfície de script mínima) e todo
+    dado dinâmico vindo da API entra por `textContent`, nunca `innerHTML` (sem vetor de injeção
+    conhecido hoje). Endurecer junto do 2.5 (contas de usuário): cookie `HttpOnly`+`SameSite` com
+    sessão de servidor, ou reduzir o TTL do token de admin. Mesma classe do item 8 (o TTL de 7
+    dias amplifica qualquer vazamento de token).
 
 ---
 
