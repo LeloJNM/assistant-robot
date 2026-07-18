@@ -8,6 +8,9 @@ secrets.h
 server/.env
 server/.venv/
 server/data/
+# Store real cai em <raiz>/data/ ao rodar `uvicorn server.app.main:app` (cwd=raiz),
+# não em server/data/ — ver prd.md §14 item 9. Contém secrets de pareamento.
+data/
 server/scripts/output/
 **/__pycache__/
 *.pyc
