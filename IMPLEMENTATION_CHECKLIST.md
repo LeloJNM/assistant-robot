@@ -658,7 +658,8 @@
 
 - [ ] 2.1 RAG real (`ContextProvider` concreto + storage de arquivos + vector store).
 - [x] 2.2 ~~Upload streamado (chunks) +~~ TTS streamado — redução de latência.
-      Upload streamado ainda pendente; TTS streamado implementado em 2026-07-15.
+      TTS streamado em 2026-07-15. **Upload streamado DESCARTADO em 2026-07-18 com
+      número, não com intuição** — ver "Rodada de medição" no fim deste item.
       **Problema:** `synthesize_pcm16k` acumulava TODOS os chunks da OpenAI TTS
       antes de reamostrar e enviar — tempo morto de ~1.6 s antes do 1º byte de
       áudio sair pro WS.
@@ -681,6 +682,105 @@
       **Arquivos alterados:** `server/app/pipeline/transcode.py` (StreamingResampler),
       `server/app/pipeline/tts.py` (stream_pcm16k), `server/app/pipeline/orchestrator.py`
       (_speak streaming).
+
+      ---
+      **Rodada de medição (2026-07-18) — fecha a metade pendente do 2.2.**
+
+      **Problema:** o orçamento de latência nunca tinha sido medido. Os `[TIMING]`
+      cobriam só LLM e TTS; VAD, upload e STT — justamente onde se suspeitava estar
+      a maior parte do tempo — eram invisíveis. A decisão sobre o upload streamado
+      vinha sendo adiada por falta de número.
+
+      **Decisão de método:** medir primeiro, aplicar nesta rodada só os ganhos de
+      servidor que não dependem do protocolo, e deixar a medição decidir o tamanho da
+      rodada seguinte. Sem execução especulativa da LLM (nada de disparar sobre
+      transcrição parcial e descartar): o ganho tem que vir de eliminar tempo morto,
+      não de gastar chamadas.
+
+      **Orçamento medido** (mediana; 6 turnos em `6baa112`, 3 em `03f09c0`, placa real
+      na COM3 contra `uvicorn` na LAN). O orçamento **fecha**: em 9/9 turnos
+      `STT + moderação + 1ª frase + TTS 1º áudio` bate com `WS primeiro PCM` dentro de
+      ~40 ms, e `sendBIN fim + servidor + rede` bate com o `primeiro BINARY` do device.
+
+      | Termo | Antes | Depois | % do total (depois) |
+      |---|---:|---:|---:|
+      | Espera de silêncio do VAD | 1500 ms | 1500 ms | 28% |
+      | `audioBuildWav` | 5 ms | 5 ms | 0,1% |
+      | `sendBIN` (upload) | 175 ms | 128 ms | 2,4% |
+      | STT batch | 920 ms | 1100 ms | 20% |
+      | Moderação | 320 ms | **0 ms** | 0% |
+      | Contexto/RAG (no-op) | 0 ms | 0 ms | — |
+      | LLM até a 1ª frase | 1220 ms | 730 ms | 14% |
+      | TTS até o 1º áudio | 1870 ms | 1720 ms | 32% |
+      | Rede (descida) | 80 ms | 120 ms | 2% |
+      | **Time-to-first-audio** | **~6,9 s** | **~5,4 s** | |
+
+      **Honestidade sobre o delta:** dos ~1,5 s de melhora, só os ~320 ms da moderação
+      são atribuíveis com confiança. STT (0,59–2,15 s) e TTS (1,27–2,42 s) variam mais
+      que isso entre turnos, então o resto está dentro do ruído. Pareando por pergunta:
+      "rato roeu…" 5413/5096 ms → 4391 ms; "relatividade" 5598/3783 ms → 3314 ms.
+
+      **DECISÃO — upload streamado descartado.** O upload roda a ~700 KB/s, inclinação
+      de **1,7 ms/KB**; mediana 128 ms, e mesmo um WAV no teto do buffer (480 KB) custaria
+      ~800 ms. São **2,4% do orçamento**. Mexer em firmware + protocolo + servidor para
+      colher 2,4% é o pior negócio da lista, e por isso **não se abriu um item 2.2b**.
+      O que o `prd.md §5` acertou foi o *bloco* VAD+upload+STT (38%) — mas quem paga esse
+      bloco é a transcrição streamada, não o upload, que é só o carona barato dela. Isso
+      empurra o próximo passo de latência para o **2.6 (VoiceEngine + Realtime)**.
+
+      **Dois achados que ninguém tinha olhado:**
+      (1) **TTS até o 1º byte é o maior termo isolado (1,72 s, 32%)** e não estava em
+      nenhuma lista. É o TTFB da própria API — `stream_pcm16k` já acumula só ~300 ms, a
+      espera não é nossa.
+      (2) **A espera do VAD (1500 ms, 28%) é o ganho mais barato que existe** — é um campo
+      de config (`models.py:10`), não protocolo. Baixar para 800–1000 ms, ou endpointing por
+      estabilidade do parcial (ideia lida do DAZI-AI: N parciais idênticos → encerra), corta
+      ~10% do orçamento sem tocar em arquitetura e sem custo extra por turno.
+
+      **Ganhos de servidor aplicados** (`03f09c0`):
+      - **(a) Moderação fora do caminho crítico.** Era um round-trip HTTP em série entre STT
+        e LLM. O veredito não é insumo do prompt — é autorização para FALAR — então passa a
+        ser disparado com `asyncio.create_task` e um portão (`_gate()`) segura qualquer saída
+        derivada da resposta. Espera medida no portão: **0,00 s em 3/3 turnos**. Invariante
+        fixado por 3 testes com moderação de latência controlada, sempre MAIS LENTA que o LLM
+        (sem isso a corrida nunca acontece e o teste passa por acidente): bloqueando, nenhum
+        `token`/`tts_start`/BINARY escapa e só a recusa é sintetizada; liberando, a sequência
+        de eventos é idêntica à da moderação instantânea.
+      - **(b) TTS desacoplado do consumo da LLM** por `asyncio.Queue`. Antes o `_speak` da
+        frase N rodava DENTRO do laço de tokens, e o backpressure TCP do ESP32 congelava a
+        geração. Efeito medido: `LLM stream completo` agora sai em **0,76–1,54 s**, enquanto
+        antes o último `1a frase completa` de um turno longo saía em **9,45 s**. Não muda o
+        time-to-first-audio, como previsto.
+      - **(c) `_MIN_SENTENCE_CHARS` — NÃO aplicado.** A medição mostrou que a 1ª frase custa
+        730 ms (14%), atrás de TTS (32%), VAD (28%) e STT (20%). Mexer aqui arriscaria áudio
+        picotado por um termo que não é o gargalo.
+
+      **Bugs reais encontrados:**
+      (1) `[TIMING] LLM 1a frase completa` disparava em TODA frase apesar do nome — até 5×
+      por turno, o que teria falseado a leitura da tabela.
+      (2) Pendurar o log do 1º BINARY em `firstBinaryChunk` o deixaria mudo na maioria dos
+      turnos: `tts_start` chega antes do 1º BINARY e já zera aquele flag (`net.cpp:262`)
+      quando o estado ainda é PROCESSING. Daí o `latFirstBinLogged` próprio.
+      (3) Na 1ª rodada de "depois", a placa foi regravada mas o `uvicorn` não foi reiniciado —
+      e como `03f09c0` só toca arquivos do servidor, os 3 turnos eram "antes" disfarçados.
+      Detectado por duas impressões digitais no log (formato antigo do `[TIMING] Moderação`
+      e o "1a frase" repetindo). **Lição: ao medir antes/depois de mudança só de servidor,
+      o que precisa reiniciar é o servidor, não o firmware.**
+      (4) `[LAT] sendBIN fim: +1584 ms (47,7 KB/s)` num turno logo após `connection open` —
+      10× fora da curva. Descartado da mediana, mas a 1ª mensagem após reconexão pode custar
+      isso.
+
+      **Comandos rodados:**
+      `arduino-cli compile --clean --upload -p COM3 --fqbn esp32:esp32:esp32s3:PSRAM=opi,PartitionScheme=huge_app,CDCOnBoot=cdc robot_voice_assistant_v5`
+      (0 erros, 49% da flash, 1.567.123 B) +
+      `server\.venv\Scripts\python.exe -m uvicorn server.app.main:app --host 0.0.0.0 --port 8000`
+      (`--host 0.0.0.0` é obrigatório: sem ele o uvicorn escuta só em 127.0.0.1 e o ESP32 não
+      alcança) + `pytest` → 47 passed (40 antes + 7 novos).
+
+      **Arquivos alterados:** `server/app/pipeline/cost.py` (novo), `config.py` (`brl_rate`),
+      `llm.py`/`stt.py` (usage p/ custo), `orchestrator.py` (moderação concorrente + filas),
+      `ws/voice.py` (`[TIMING]`), `robot_voice_assistant_v5/{audio.h,audio.cpp,net.cpp}`
+      (só `Serial.printf`), `server/tests/pipeline/{fakes,test_orchestrator_moderation,test_orchestrator_events}.py`.
 - [ ] 2.3 `DeviceStore` de produção (SQLite/Postgres) substituindo `JSONDeviceStore`.
 - [ ] 2.4 App nativo + BLE provisioning; barge-in; monitor de bateria (🔁 resolver GPIO do
       BAT_ADC quando o datasheet voltar).

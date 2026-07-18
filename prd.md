@@ -133,11 +133,44 @@ gera as próximas → menor time-to-first-audio. Modelos default (`server/app/co
 `gpt-4o-transcribe`, `gpt-4o-mini`, `gpt-4o-mini-tts`, `omni-moderation-latest` (conferir nomes/
 preços vigentes ao rodar).
 
-**Roadmap de latência** (fecha a diferença para a v2 local):
-- **Upload streamado** (chunks em vez do WAV inteiro no fim da fala) → reduz time-to-first-token.
-- **TTS streamado por chunks** (cuidando de artefatos de fronteira no resample).
+**Roadmap de latência** — reescrito em 2026-07-18 com medição em hardware real (9 turnos,
+checklist 2.2). Antes disso a ordem das prioridades aqui era intuição; três delas estavam erradas.
+
+Orçamento medido do time-to-first-audio (fim da fala → 1º `i2s.write` no alto-falante),
+mediana pós-otimização ≈ **5,4 s**:
+
+| Termo | Mediana | % | Escala com o WAV? |
+|---|---:|---:|---|
+| Espera de silêncio do VAD (`silence_ms`) | 1500 ms | 28% | não |
+| `audioBuildWav` (cópia p/ 2º buffer PSRAM) | 5 ms | 0,1% | sim, irrelevante |
+| `sendBIN` (upload do WAV inteiro) | 128 ms | 2,4% | **sim** |
+| STT batch | 1100 ms | 20% | sim |
+| Moderação | **0 ms** | 0% | não |
+| Contexto/RAG (no-op) | 0 ms | 0% | — |
+| LLM até a 1ª frase fechada | 730 ms | 14% | não |
+| **TTS até o 1º byte de áudio** | **1720 ms** | **32%** | não |
+| Rede (descida do 1º BINARY) | 120 ms | 2% | não |
+
+- **Upload streamado — DESCARTADO** (era o 1º item desta lista). O upload roda a ~700 KB/s,
+  inclinação de **1,7 ms/KB**: mediana de 128 ms, e mesmo um WAV no teto do buffer (480 KB)
+  custaria ~800 ms. São **2,4% do orçamento** — não paga mexer em firmware + protocolo +
+  servidor. O que o item original acertou foi o *bloco* VAD+upload+STT (38%), mas quem paga
+  esse bloco é a **transcrição streamada**; o upload é só o carona barato dela.
+- **TTS até o 1º byte é o maior termo isolado (32%)** e nunca esteve nesta lista. É o
+  time-to-first-byte da própria API (`stream_pcm16k` já acumula só ~300 ms — a espera não é
+  nossa). Qualquer trabalho sério de latência começa aqui.
+- **Espera do VAD (28%) é o ganho mais barato que existe** — é um campo de config
+  (`models.py:10`), não protocolo. Baixar para 800–1000 ms, ou endpointing por estabilidade do
+  parcial, corta ~10% do orçamento sem tocar em arquitetura.
+- **Moderação fora do caminho crítico — FEITO** (2026-07-18). Custava 230–950 ms em série entre
+  STT e LLM; agora roda concorrente com um portão na saída de áudio, e a espera medida no
+  portão foi **0,00 s em 3/3 turnos**.
+- **TTS streamado por chunks — FEITO** (2026-07-15), com o resample de fronteira resolvido.
 - **Realtime API** permanece como **modo futuro opcional** — descartado como default por custo e
   por dificultar a injeção de RAG/moderação; barge-in é limitado pelo I2S half-duplex desta placa.
+  A medição, porém, muda o cálculo: VAD + STT = 48% do orçamento, e é exatamente o que uma
+  sessão de transcrição streamada colapsa. Isso empurra o próximo passo de latência para o
+  **2.6 (VoiceEngine + Realtime)**, não para um item de upload streamado.
 
 Eventos WS descidos (contrato em `robot_voice_assistant_v4/README.md:84-94`):
 `status`, `transcription`, `token`, `tts_start`, **BINARY PCM16**, `tts_done`, **`config`** (push
