@@ -21,6 +21,14 @@ extern volatile bool  recordingReady;   // buffer pronto p/ enviar
 extern volatile bool  micDone;          // VAD cortou / buffer cheio
 extern volatile unsigned long listenStartMs;
 
+/* --- Instrumentação do orçamento de latência (checklist 2.2) ---
+ * `vadCutMs` é o marco zero do turno: o millis() em que o VAD cortou a fala.
+ * Todos os logs [LAT] do device são deltas contra ele, para o serial sozinho já
+ * dar o time-to-first-audio decomposto (VAD -> WAV -> upload -> ... -> alto-
+ * falante) sem precisar cruzar relógios com o servidor. Só observação: nenhum
+ * consumidor decide nada com base nesses valores. */
+extern volatile unsigned long vadCutMs;
+
 /** Aloca recordBuffer (PSRAM) e a fila do alto-falante. false = fatal. */
 bool audioAllocBuffers();
 

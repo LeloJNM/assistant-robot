@@ -19,6 +19,9 @@ volatile bool wsConnected    = false;
 volatile bool wsDoneReceived = false;
 
 static volatile bool firstBinaryChunk = true;
+// Instrumentação do orçamento de latência (checklist 2.2): arma o log [LAT] do
+// primeiro BINARY de cada turno. Só observação — não muda comportamento.
+static volatile bool latFirstBinLogged = true;
 static char jwtToken[512] = {0};
 
 // Parseados a partir de cfg.serverUrl no boot.
@@ -199,6 +202,7 @@ bool fetchDeviceConfig() {
 
 void netResetResponseState() {
   firstBinaryChunk = true;
+  latFirstBinLogged = true;  // rearmado no envio do WAV, não aqui
 }
 
 /**
@@ -293,6 +297,17 @@ static void handleTextMessage(uint8_t* payload, size_t length) {
 static void handleBinaryMessage(uint8_t* payload, size_t length) {
   if (length == 0) return;
 
+  // Flag PRÓPRIO, não `firstBinaryChunk`: aquele já é zerado por `tts_start`
+  // (que chega antes do primeiro BINARY) quando o estado ainda é PROCESSING,
+  // então pendurar o log nele o deixaria mudo na maioria dos turnos.
+  if (!latFirstBinLogged) {
+    latFirstBinLogged = true;
+    // Primeiro áudio chegando do servidor. A diferença entre este marco e o
+    // "[LAT] primeiro i2s.write" é só a travessia da fila do alto-falante.
+    Serial.printf("[LAT] primeiro BINARY recebido (%d bytes): +%lu ms\n",
+                  (int)length, millis() - vadCutMs);
+  }
+
   if (firstBinaryChunk) {
     firstBinaryChunk = false;
     if (currentState != STATE_RESPONDING) {
@@ -377,8 +392,14 @@ static void taskNetwork(void* param) {
         continue;
       }
 
+      // audioBuildWav aloca um SEGUNDO buffer em PSRAM (até ~480 KB) e copia
+      // tudo. É tempo morto puro entre o fim da fala e o início do upload.
+      unsigned long buildT0 = millis();
+      Serial.printf("[LAT] audioBuildWav inicio: +%lu ms\n", buildT0 - vadCutMs);
       size_t wavSize = 0;
       uint8_t* wavBuf = audioBuildWav(&wavSize);
+      Serial.printf("[LAT] audioBuildWav fim: +%lu ms (durou %lu ms)\n",
+                    millis() - vadCutMs, millis() - buildT0);
       if (!wavBuf) {
         Serial.println("[NET] Nothing to send (no samples or alloc failed)");
         setState(STATE_IDLE);
@@ -387,7 +408,19 @@ static void taskNetwork(void* param) {
       }
 
       Serial.printf("[NET] Sending WAV: %d bytes\n", (int)wavSize);
+      // sendBIN sobe o WAV inteiro numa única mensagem e BLOQUEIA: enquanto ele
+      // corre, webSocket.loop() não roda e o device fica cego. Este é o termo
+      // que ninguém tinha medido, e o único que escala com o tamanho do WAV —
+      // é a inclinação dele que decide se o upload streamado se justifica.
+      unsigned long sendT0 = millis();
+      latFirstBinLogged = false;  // arma o log do primeiro BINARY da resposta
+      Serial.printf("[LAT] sendBIN inicio (%d bytes): +%lu ms\n",
+                    (int)wavSize, sendT0 - vadCutMs);
       bool sent = webSocket.sendBIN(wavBuf, wavSize);
+      unsigned long sendMs = millis() - sendT0;
+      Serial.printf("[LAT] sendBIN fim: +%lu ms (upload durou %lu ms, %.1f KB/s)\n",
+                    millis() - vadCutMs, sendMs,
+                    sendMs > 0 ? (wavSize / 1024.0f) / (sendMs / 1000.0f) : 0.0f);
       heap_caps_free(wavBuf);
 
       if (sent) {

@@ -24,6 +24,9 @@ volatile size_t recordSampleCount = 0;
 volatile bool  recordingReady = false;
 volatile bool  micDone = false;
 volatile unsigned long listenStartMs = 0;
+volatile unsigned long vadCutMs = 0;
+// Arma o log [LAT] do primeiro i2s.write de cada turno (ver taskSpeaker).
+static volatile bool spkFirstWriteLogged = true;
 
 // Estado interno do VAD.
 static volatile unsigned long lastVoiceMs = 0;
@@ -295,6 +298,11 @@ static void taskMicrophone(void* param) {
 
       if (spaceLeft == 0) {
         Serial.println("[MIC] Record buffer full, stopping");
+        // Mesmo marco zero do corte por VAD: aqui o turno acabou por buffer
+        // cheio, sem espera de silêncio (é o piso do orçamento).
+        vadCutMs = millis();
+        spkFirstWriteLogged = false;
+        Serial.println("[LAT] t=0 buffer cheio (sem espera de silêncio)");
         micDone = true;
         recordingReady = true;
         continue;
@@ -318,6 +326,12 @@ static void taskMicrophone(void* param) {
         if (silenceMs >= cfg.vadSilenceMs) {
           Serial.printf("[VAD] Silence for %lu ms -> stop (RMS=%lu, samples=%d)\n",
                         silenceMs, (unsigned long)rms, (int)recordSampleCount);
+          // Marco zero do turno. `silenceMs` é o tempo morto que o VAD impõe
+          // depois do fim real da fala — o primeiro termo do orçamento.
+          vadCutMs = now;
+          spkFirstWriteLogged = false;
+          Serial.printf("[LAT] t=0 corte do VAD (espera de silêncio: %lu ms)\n",
+                        silenceMs);
           micDone = true;
           recordingReady = true;
           continue;
@@ -344,6 +358,14 @@ static void taskSpeaker(void* param) {
       for (size_t i = 0; i < monoSamples; i++) {
         stereoOut[i * 2]     = mono[i];
         stereoOut[i * 2 + 1] = mono[i];
+      }
+
+      // Fim da métrica governante: primeiro áudio do turno realmente saindo no
+      // alto-falante. Tudo entre este log e o "[LAT] t=0" é o time-to-first-audio.
+      if (!spkFirstWriteLogged) {
+        spkFirstWriteLogged = true;
+        Serial.printf("[LAT] primeiro i2s.write (ALTO-FALANTE): +%lu ms\n",
+                      millis() - vadCutMs);
       }
 
       size_t remaining = monoSamples * 2 * sizeof(int16_t);

@@ -12,6 +12,8 @@ de admin (Fase 1) não fala o protocolo de áudio do device.
 """
 from __future__ import annotations
 
+import time
+
 import jwt
 from fastapi import WebSocket, WebSocketDisconnect
 
@@ -85,7 +87,18 @@ async def voice_endpoint(websocket: WebSocket) -> None:
                 # Frames de texto do device não são esperados no protocolo atual.
                 continue
 
+            # Marco zero do lado do servidor: o WAV inteiro já chegou. Tudo que
+            # veio antes (VAD, montagem do WAV, upload) só aparece no log serial
+            # do device — é justamente o trecho que o 2.2 precisa medir.
+            turn_t0 = time.monotonic()
+            wav_seconds = len(wav) / 32000.0  # 16 kHz mono 16-bit
+            print(
+                f"[TIMING] WS WAV recebido: {len(wav)} bytes "
+                f"({wav_seconds:.2f}s de áudio)"
+            )
+
             config = await app.state.store.get_config(device_id)
+            first_pcm = True
             async for ev in run_pipeline(
                 app.state.client,
                 device_id,
@@ -98,7 +111,19 @@ async def voice_endpoint(websocket: WebSocket) -> None:
                 if ev["kind"] == "text":
                     await websocket.send_json(ev["data"])
                 else:
+                    if first_pcm:
+                        # Métrica governante do lado do servidor: do WAV completo
+                        # ao primeiro byte de áudio saindo pelo socket.
+                        print(
+                            "[TIMING] WS primeiro PCM enviado: "
+                            f"{time.monotonic() - turn_t0:.2f}s após o WAV"
+                        )
+                        first_pcm = False
                     await websocket.send_bytes(ev["data"])
+            print(
+                f"[TIMING] WS turno completo: {time.monotonic() - turn_t0:.2f}s "
+                "(WAV recebido -> done)"
+            )
     except WebSocketDisconnect:
         pass
     finally:
