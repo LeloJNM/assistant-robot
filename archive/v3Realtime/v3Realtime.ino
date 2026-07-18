@@ -769,6 +769,107 @@ static void handleResponseDone() {
 #endif
 }
 
+static void handleResponseDoneEvent(const char* json) {
+  handleResponseDone();
+
+  JsonDocument doc;
+  DeserializationError err = deserializeJson(doc, json);
+  if (!err) {
+    JsonObject response = doc["response"].as<JsonObject>();
+    if (response) {
+      JsonObject usage = response["usage"].as<JsonObject>();
+      if (usage) {
+        int inputTokens = usage["input_tokens"] | 0;
+        int outputTokens = usage["output_tokens"] | 0;
+        
+        JsonObject inputDetails = usage["input_token_details"].as<JsonObject>();
+        JsonObject outputDetails = usage["output_token_details"].as<JsonObject>();
+        
+        int inputAudioTokens = 0;
+        int outputAudioTokens = 0;
+        int inputCachedTokens = 0;
+        int inputTextTokens = 0;
+        int outputTextTokens = 0;
+        
+        if (inputDetails) {
+          inputAudioTokens = inputDetails["audio_tokens"] | 0;
+          inputCachedTokens = inputDetails["cached_tokens"] | 0;
+          inputTextTokens = inputDetails["text_tokens"] | 0;
+        } else {
+          inputTextTokens = inputTokens - inputAudioTokens;
+        }
+        
+        if (outputDetails) {
+          outputAudioTokens = outputDetails["audio_tokens"] | 0;
+          outputTextTokens = outputDetails["text_tokens"] | 0;
+        } else {
+          outputTextTokens = outputTokens - outputAudioTokens;
+        }
+        
+        const char* model = response["model"] | REALTIME_MODEL;
+        
+        bool isMini = (strstr(model, "mini") != NULL);
+        bool isV2 = (strstr(model, "realtime-2") != NULL || strstr(model, "realtime-2.1") != NULL);
+        
+        double audioInputRate = 40.0;
+        double audioOutputRate = 80.0;
+        double textInputRate = 5.0;
+        double textOutputRate = 20.0;
+        double cachedInputRate = 2.50;
+        
+        if (isMini) {
+          audioInputRate = 10.0;
+          audioOutputRate = 20.0;
+          textInputRate = 0.60;
+          textOutputRate = 2.40;
+          cachedInputRate = 0.30;
+        } else if (isV2) {
+          audioInputRate = 32.0;
+          audioOutputRate = 64.0;
+          textInputRate = 4.0;
+          textOutputRate = 24.0;
+          cachedInputRate = 0.40;
+        } else if (strstr(model, "realtime-1.5") != NULL) {
+          audioInputRate = 32.0;
+          audioOutputRate = 64.0;
+          textInputRate = 4.0;
+          textOutputRate = 16.0;
+          cachedInputRate = 0.40;
+        }
+        
+        int stdInputAudio = inputAudioTokens;
+        int stdInputText = inputTokens - inputCachedTokens - stdInputAudio;
+        if (stdInputText < 0) {
+          stdInputAudio += stdInputText;
+          stdInputText = 0;
+        }
+        if (stdInputAudio < 0) stdInputAudio = 0;
+        
+        double costUsd = 0.0;
+        costUsd += (inputCachedTokens / 1000000.0) * cachedInputRate;
+        costUsd += (stdInputAudio / 1000000.0) * audioInputRate;
+        costUsd += (stdInputText / 1000000.0) * textInputRate;
+        costUsd += (outputAudioTokens / 1000000.0) * audioOutputRate;
+        costUsd += (outputTextTokens / 1000000.0) * textOutputRate;
+        
+        double costBrl = costUsd * 5.12;
+        
+        Serial.println("\n==================================================");
+        Serial.println("           RESUMO DE CUSTOS DA CHAMADA (ESP32)");
+        Serial.println("==================================================");
+        Serial.printf("Modelo: %s\n", model);
+        Serial.printf("Tokens Entrada: %d (Cached: %d)\n", inputTokens, inputCachedTokens);
+        Serial.printf("  - Audio: %d | Texto: %d\n", inputAudioTokens, inputTextTokens);
+        Serial.printf("Tokens Saida: %d\n", outputTokens);
+        Serial.printf("  - Audio: %d | Texto: %d\n", outputAudioTokens, outputTextTokens);
+        Serial.printf("Custo Estimado: $%f USD\n", costUsd);
+        Serial.printf("Custo em Real (cotacao 5.12): R$ %f BRL\n", costBrl);
+        Serial.println("==================================================\n");
+      }
+    }
+  }
+}
+
 static void handleRealtimeEvent(const char* json) {
   const char* t; size_t tl;
   if (!jsonStr(json, "type", &t, &tl)) return;
@@ -789,9 +890,10 @@ static void handleRealtimeEvent(const char* json) {
     Serial.println("[WS] speech_stopped (server generating response)");
     // Para o mic imediatamente: nada de append durante a resposta ativa.
     if (currentState == STATE_LISTENING) setState(STATE_PROCESSING);
+  } else if (eqStr(t, tl, "response.done")) {
+    handleResponseDoneEvent(json);
   } else if (eqStr(t, tl, "response.audio.done") ||
-             eqStr(t, tl, "response.output_audio.done") ||
-             eqStr(t, tl, "response.done")) {
+             eqStr(t, tl, "response.output_audio.done")) {
     handleResponseDone();
   } else if (eqStr(t, tl, "session.updated")) {
     Serial.println("[WS] session.updated (config accepted)");
