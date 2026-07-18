@@ -54,6 +54,11 @@ class Settings(BaseSettings):
     default_volume: int = 70
     max_history_turns: int = 6
 
+    # Custos — taxa USD→BRL usada só no resumo de custo por turno (cost.py).
+    # É uma referência de leitura, não câmbio ao vivo: ajuste via BRL_RATE no
+    # .env quando o número ficar velho demais para servir de ordem de grandeza.
+    brl_rate: float = 5.12
+
     # Persistência
     device_store_path: str = "./data/devices.json"
 

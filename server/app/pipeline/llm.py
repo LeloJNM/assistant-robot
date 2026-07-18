@@ -29,15 +29,29 @@ def build_messages(
 
 
 async def stream_reply(
-    client: AsyncOpenAI, messages: list[dict[str, str]]
+    client: AsyncOpenAI, messages: list[dict[str, str]], usage_metadata: dict | None = None
 ) -> AsyncIterator[str]:
-    """Gera a resposta token a token."""
-    stream = await client.chat.completions.create(
-        model=settings.llm_model,
-        messages=messages,
-        stream=True,
-    )
+    """Gera a resposta token a token.
+
+    Se `usage_metadata` for passado, pede `stream_options.include_usage` e
+    preenche os tokens do turno para o resumo de custo (cost.py). O chunk que
+    carrega o usage vem por último e traz `choices` vazio — daí a leitura do
+    usage acontecer antes do `continue`.
+    """
+    stream_args = {
+        "model": settings.llm_model,
+        "messages": messages,
+        "stream": True,
+    }
+    if usage_metadata is not None:
+        stream_args["stream_options"] = {"include_usage": True}
+
+    stream = await client.chat.completions.create(**stream_args)
     async for chunk in stream:
+        usage = getattr(chunk, "usage", None)
+        if usage is not None and usage_metadata is not None:
+            usage_metadata["prompt_tokens"] = usage.prompt_tokens
+            usage_metadata["completion_tokens"] = usage.completion_tokens
         if not chunk.choices:
             continue
         delta = chunk.choices[0].delta.content
