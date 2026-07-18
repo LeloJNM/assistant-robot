@@ -569,10 +569,90 @@
       ao usuário). O 1.7 (ponta-a-ponta com hardware: mudança na PWA chegando ao device via push
       WS e persistindo no reboot) é o próximo e não foi tocado.
 
-- [ ] **1.7 Teste ponta-a-ponta do plano de controle** — device novo sobe SoftAP → provisiona
+- [x] **1.7 Teste ponta-a-ponta do plano de controle** — device novo sobe SoftAP → provisiona
       Wi-Fi pelo celular → conecta → admin loga na PWA → muda config → chega ao vivo no device
       (push WS) → persiste após reboot (config-fetch no boot).
       Verificação: roteiro manual completo com hardware real.
+      Feito em 2026-07-17: roteiro dos 7 estágios rodado ao vivo na placa real (COM3, device
+      robot-382685, MAC 44:1b:f6:85:26:38) contra o servidor real na LAN (`uvicorn
+      server.app.main:app` a partir da raiz, `http://192.168.0.7:8000`, IP da LAN — não
+      localhost). **Nenhuma mudança de código de feature** — o item é roteiro de integração;
+      as únicas edições foram de ambiente/bootstrap (`secrets.h` gitignored) e esta
+      documentação. `archive/` intocado; nada de Fase 2 tocado.
+      **Decisões de ambiente (para não sujar estado real e exercitar o caminho de provisioning):**
+      (1) **Store isolado, não o `data/devices.json` real.** Subi o servidor com
+      `DEVICE_STORE_PATH` apontando para um `devices.json` vazio no scratchpad (via variável de
+      ambiente, que o pydantic-settings prioriza sobre o `.env`). Motivo: o auto-pareamento
+      grava o `secret` do device no store no primeiro `POST /auth/device` (`auth.py`); contra o
+      store real de 5 devices isso adicionaria segredo de teste ao arquivo. Conferido ao fim: o
+      `data/devices.json` real ficou intocado e o store de teste ganhou só `robot-382685`.
+      (2) **`BOOT_WIFI_SSID` esvaziado no `secrets.h` + rebuild `--clean`.** O 1.1 provou que o
+      fallback do `secrets.h` ganha do gatilho 1: com `BOOT_WIFI_SSID` preenchido, um NVS limpo
+      entra direto na rede e pula o SoftAP. Para exercitar o Stage 1 (portal), zerei
+      `BOOT_WIFI_SSID` e recompilei com `--clean` (obrigatório — sem ele o SSID velho fica no
+      binário, lição do 1.1/1.2). Sem downside permanente: depois do Stage 2 a rede vive no NVS.
+      `arduino-cli compile --clean ...,CDCOnBoot=cdc` → 0 erros, 49% da flash (1.566.243 B).
+      **Roteiro validado ao vivo, estágio a estágio — critério definido ANTES e observado nos
+      DOIS lados (serial do device + log do servidor):**
+      - **1 (SoftAP em NVS limpo):** `esptool erase-flash` + upload → serial `[PROV] Entering
+        PROVISIONING (NVS sem wifiSsid)` / `AP "Robot-382685" (aberto) no ar —
+        http://192.168.4.1/`; SSID `Robot-382685` visível no celular. O ramo "NVS sem wifiSsid"
+        só roda com `cfg.wifiSsid` vazio → prova de novo que o `--clean` tirou o SSID velho do
+        binário.
+      - **2 (provisiona pelo celular):** portal cativo abriu; rede + senha + URL
+        (`http://192.168.0.7:8000`, pré-preenchida) submetidos → `[PROV] Saved: ... -> restarting`
+        → reboot → `[CFG] Loaded: ... wifi=brisa-3729860` (rede persistida no NVS).
+      - **3 (conecta → auth → WS → IDLE):** serial `[WIFI] Connected! IP: 192.168.0.10`,
+        `[AUTH] Response code: 200`, `[CFG] Response code: 200`, `[WS] Connected`,
+        `SETUP -> IDLE`. Servidor: `POST /auth/device 200`, `GET /devices/robot-382685/config
+        200`, `[WS] robot-382685 conectado`. O device auto-pareou no store de teste (secret
+        gravado). Observação (não-bug): o config-fetch trocou vol 70→80 e salvou no NVS — é só o
+        default do servidor (`DEFAULT_VOLUME=80` no `.env`) ganhando do default do firmware
+        (`VOLUME_DEFAULT=70`); de quebra já provou o config-fetch aplicando config remota.
+      - **4 (admin loga na PWA e lista):** `http://192.168.0.7:8000/app/` (laptop na LAN), login
+        com `ADMIN_PASSWORD` → lista mostrou `robot-382685` com a config atual. Servidor:
+        `POST /admin/login 200` + `GET /devices 200` do IP do navegador.
+      - **5 (muda config e salva):** editei volume e voz na PWA → `PUT
+        /devices/robot-382685/config 200` (várias vezes); o store passou a guardar `volume=63,
+        voice=echo, moderation_level=kids`, com `persona`/`vad` preservados (PUT parcial).
+      - **6 (push WS ao vivo, SEM reboot) — o coração do item:** serial mostrou `[WS] Config
+        push received` → `[VOL] Volume: 63%` → `[CFG] Saved to NVS` → `[WS] Config push applied
+        & saved`, **sem nenhum banner de reboot entre as linhas**, pela conexão WS já aberta. O
+        volume no heap log seguiu o valor da PWA (84 e depois 63), batendo com o `volume: 63` do
+        store. Bônus: o usuário falou com o robô no meio (linhas `[TTS]`/`[SPK]`), provando que
+        voz e push de config dividem o mesmo WS sem colidir.
+      - **7 (persiste após reboot):** RST → boot novo: `[VOL] Volume: 63%` na init do codec
+        (vindo do NVS) e config-fetch `[CFG] Response code: 200` seguido de `[CFG] Remote config
+        applied` **sem nenhuma linha de clamp, sem `[VOL]` novo e sem `[CFG] Saved to NVS`** — a
+        config do servidor bateu exatamente com o NVS (63/echo), então nada mudou. Isso prova as
+        DUAS persistências de uma vez: NVS (volume 63 aplicado no boot) e servidor (config-fetch
+        devolve 63/echo). Contraste com o Stage 3, onde o fetch logou `[VOL] Volume: 80%` +
+        `Saved to NVS` justamente porque servidor≠NVS. Chegou a `SETUP -> IDLE`, heap `Vol: 63%`.
+        Servidor: novo `POST /auth/device 200` + `GET /devices/robot-382685/config 200` a cada
+        reboot.
+      **Artefato de CDC observado (não é bug):** com `CDCOnBoot=cdc` o USB CDC re-enumera no
+      reset, então o monitor perde ~1–2 s do topo do boot — as linhas `[ID] Device ID` e
+      `[CFG] Loaded:` (Stage 1) às vezes não são capturadas. A persistência do NVS foi
+      confirmada pela via alternativa `[VOL] Volume: 63%` na init do codec (Stage 2), que aplica
+      `cfg.volume` vindo do NVS, mais o config-fetch no-op do Stage 7.
+      **Bugs novos de integração: nenhum.** O roteiro passou limpo; as únicas edições foram de
+      ambiente (`secrets.h`, env var do store), não de código — então não houve
+      systematic-debugging nem correção mínima a registrar.
+      **Dívidas conhecidas vigiadas e NÃO disparadas no caminho feliz (distinguidas de bug novo,
+      como pedido):**
+      - **prd.md §14 item 12** (reconexão reusa JWT → 403 preso): não apareceu. A cada RST o
+        device re-autentica do zero (token novo por boot), então os ciclos
+        desconectado/conectado no log são reconexões limpas, não o loop de 403 da dívida; o push
+        do Stage 6 foi pela conexão já aberta, sem reconexão.
+      - **prd.md §14 item 11** (device re-clampa e diverge do servidor; `PUT` não valida
+        `vad`/`persona`/`voice`/`moderation_level`): não disparado porque o caminho feliz só
+        empurrou valores válidos; segue aberto para o servidor validar na origem.
+      **Fora de escopo, registrado e não feito:** nada de Fase 2. As mudanças não-commitadas em
+      `server/app/pipeline/{llm,orchestrator}.py` e o novo `server/app/pipeline/cost.py` (de
+      sessão anterior) não foram tocadas nem commitadas — o servidor importou e rodou (inclusive
+      um turno de voz completo) sem que fossem relevantes ao plano de controle. `secrets.h` ficou
+      com `BOOT_WIFI_SSID` vazio; a rede real segue no NVS do device, então a operação normal não
+      depende de restaurar o campo.
 
 ## Fase 2 — Backlog (detalhar quando chegar a vez)
 
