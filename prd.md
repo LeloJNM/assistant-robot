@@ -424,14 +424,19 @@ chat de texto de teste no app; upload streamado + TTS streamado (latência); sto
      deixa forjar um token `scope="admin"`. O `pytest` do 1.3 já expõe o sintoma: PyJWT emite
      `InsecureKeyLengthWarning` porque o `JWT_SECRET` de dev tem 23 bytes (< 32). Reforça a
      prioridade do enforcement de `JWT_SECRET` antes de expor o servidor.
-9. **`device_store_path` relativo ao cwd, não a `server/`** (`server/app/config.py`, achado no
-   0.3 ao corrigir o mesmo problema em `env_file`): o default (`./data/devices.json`, também
-   fixado assim em `.env`/`.env.example`) resolve contra o cwd do processo. Como o comando
-   documentado (`uvicorn server.app.main:app`) roda com cwd=raiz do repo, isso cria
-   `<raiz>/data/devices.json` em vez de `server/data/devices.json` (que é o caminho já coberto
-   pelo `.gitignore`) — gerou uma pasta `data/` solta na raiz durante os testes do 0.3, removida
-   manualmente. Não corrigido nesta rodada (fora do escopo do 0.3); resolver do mesmo jeito que
-   `_ENV_FILE` (ancorar em `Path(__file__)`) antes de depender de persistência real.
+9. ~~**`device_store_path` relativo ao cwd, não a `server/`**~~ — **resolvido em 2026-07-18
+   (item 2.3)**, que é exatamente o "antes de depender de persistência real" que esta dívida
+   pedia. O default de `device_store_path` passou a ser **absoluto, ancorado em
+   `Path(__file__)`** (`server/data/devices.db`), mesmo remédio do `_ENV_FILE` no 0.3 e do
+   `static_dir` no 1.5; o `.env.example` passou a recomendar deixar a variável **comentada** e
+   explica o risco de um valor relativo. Com o store em SQLite o problema era **pior** que com
+   JSON: um cwd errado faz o SQLite criar um banco **vazio em silêncio**, e todo device
+   re-pareia, em vez de só não achar o arquivo. Contexto histórico: o default antigo
+   (`./data/devices.json`) resolvia contra o cwd do processo e, como o comando documentado
+   (`uvicorn server.app.main:app`) roda com cwd=raiz do repo, gerava `<raiz>/data/devices.json`
+   — é por isso que o JSON legado com os 5 devices reais vive na raiz e o banco novo em
+   `server/data/`, e por que o script de migração recebe **os dois caminhos explicitamente** em
+   vez de adivinhar qualquer um a partir do cwd.
 10. **JWT viaja na query string do WebSocket** (achado da revisão automática pós-push do 0.5;
     `robot_voice_assistant_v5/net.cpp:343` monta `/esp32/voice?token=...`, e
     `server/app/ws/voice.py:51` lê de `query_params`). Query strings vazam para logs de servidor,
@@ -503,6 +508,17 @@ chat de texto de teste no app; upload streamado + TTS streamado (latência); sto
     única) — quando isso chegar, guardar credenciais com hash+salt em vez de texto puro. Enquanto
     for senha única, não expor o servidor fora da rede local sem antes ao menos endurecer isto
     junto do `JWT_SECRET` (item 8).
+    **Ampliado no 2.3 (2026-07-18):** a mesma decisão foi reconfirmada com o usuário para o
+    `secret` de pareamento dos devices no `DeviceStore` novo — o schema SQLite guarda o segredo
+    em **texto puro**, como o `devices.json` fazia. Motivos: hashear reescreveria
+    `authenticate_device` (`server/app/auth.py`) e transformaria o 2.3, que é uma troca de
+    persistência, em uma mudança do modelo de auth no mesmo diff; e compraria pouco, já que o
+    mesmo segredo vive em claro no `secrets.h` da placa (item 6) e no `DEVICE_SHARED_SECRET` do
+    `.env` — hashear 1 de 3 cópias não é uma fronteira de segurança. A dívida concreta: um
+    `server/data/devices.db` vazado entrega os segredos de pareamento de todos os devices, e com
+    `AUTH_ALLOW_AUTO_PAIR` isso é impersonation direta (item 8). Resolver junto do 2.5, quando o
+    modelo de credenciais mudar de qualquer forma: hash+salt para senhas de usuário e segredo
+    por-device em vez do compartilhado.
 
 14. **Token de admin em `localStorage`** (decisão consciente do 1.6, 2026-07-17). A PWA de
     config (`server/app/static/app.js`) guarda o JWT de admin em `localStorage` (chave

@@ -5,10 +5,12 @@ settings é um singleton lido no import; `verify_admin_password` lê
 `device_shared_secret`), então `monkeypatch.setattr(settings, ...)` é enxergado
 pela app. `device_store_path` é lido na lifespan, por isso é patchado antes de
 entrar no `with TestClient(app)` (a lifespan recria o store a cada entrada).
+
+Desde o 2.3 o store é SQLite e a fixture semeia pela API do próprio store
+(fixture `seed_store` em tests/conftest.py), em vez de escrever um devices.json
+literal — o teste passa a depender do contrato, não do formato em disco.
 """
 from __future__ import annotations
-
-import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -21,16 +23,18 @@ ADMIN_PW = "s3cret-admin"
 
 
 @pytest.fixture
-def store_file(tmp_path, monkeypatch):
-    """Aponta o DeviceStore para um JSON com 1 device (com secret de pareamento)."""
-    path = tmp_path / "devices.json"
-    data = {
-        "robot-abc123": {
-            "secret": "device-pairing-secret",
-            "config": {"volume": 55, "voice": "marin"},
-        }
-    }
-    path.write_text(json.dumps(data), encoding="utf-8")
+def store_file(tmp_path, monkeypatch, seed_store):
+    """Aponta o DeviceStore para um banco com 1 device (com secret de pareamento)."""
+    path = tmp_path / "devices.db"
+    seed_store(
+        path,
+        {
+            "robot-abc123": {
+                "secret": "device-pairing-secret",
+                "config": {"volume": 55, "voice": "marin"},
+            }
+        },
+    )
     monkeypatch.setattr(settings, "device_store_path", str(path))
     return path
 

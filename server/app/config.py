@@ -59,8 +59,14 @@ class Settings(BaseSettings):
     # .env quando o número ficar velho demais para servir de ordem de grandeza.
     brl_rate: float = 5.12
 
-    # Persistência
-    device_store_path: str = "./data/devices.json"
+    # Persistência — banco SQLite do DeviceStore de produção (checklist 2.3).
+    # Default ABSOLUTO ancorado no pacote, não relativo ao cwd: resolve a dívida
+    # do prd.md §14 item 9, que pedia exatamente isto "antes de depender de
+    # persistência real". Um caminho de BANCO relativo é pior que um JSON
+    # relativo — com o cwd errado o SQLite cria um arquivo vazio em silêncio e
+    # todo device re-pareia, em vez de só não achar o arquivo. Mesmo remédio do
+    # _ENV_FILE (0.3) e do static_dir (1.5).
+    device_store_path: str = str(Path(__file__).resolve().parent.parent / "data" / "devices.db")
 
     # HTTP
     host: str = "0.0.0.0"

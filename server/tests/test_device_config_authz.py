@@ -2,14 +2,13 @@
 
 Mesmo estilo de test_admin.py: TestClient, monkeypatch em settings, tokens reais
 via create_token/create_device_token. store_file aponta o DeviceStore para um
-JSON de tmp_path com DOIS devices, para exercitar o cruzamento entre eles.
+banco SQLite de tmp_path com DOIS devices, semeado pela API do próprio store
+(ver tests/conftest.py), para exercitar o cruzamento entre eles.
 
 Regra sob teste: admin passa em qualquer device; device só no próprio id (403 em
 outro); sem token/token inválido/scope desconhecido -> 401.
 """
 from __future__ import annotations
-
-import json
 
 import jwt
 import pytest
@@ -25,20 +24,16 @@ DEVICE_B = "robot-def456"
 
 
 @pytest.fixture
-def store_file(tmp_path, monkeypatch):
+def store_file(tmp_path, monkeypatch, seed_store):
     """DeviceStore com dois devices, cada um com secret de pareamento e config."""
-    path = tmp_path / "devices.json"
-    data = {
-        DEVICE_A: {
-            "secret": "secret-a",
-            "config": {"volume": 55, "voice": "marin"},
+    path = tmp_path / "devices.db"
+    seed_store(
+        path,
+        {
+            DEVICE_A: {"secret": "secret-a", "config": {"volume": 55, "voice": "marin"}},
+            DEVICE_B: {"secret": "secret-b", "config": {"volume": 40, "voice": "marin"}},
         },
-        DEVICE_B: {
-            "secret": "secret-b",
-            "config": {"volume": 40, "voice": "marin"},
-        },
-    }
-    path.write_text(json.dumps(data), encoding="utf-8")
+    )
     monkeypatch.setattr(settings, "device_store_path", str(path))
     return path
 

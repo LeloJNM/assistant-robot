@@ -9,7 +9,7 @@ from openai import AsyncOpenAI
 
 from .config import settings
 from .context.provider import NoOpContextProvider
-from .devices.store import JSONDeviceStore
+from .devices.store import SqliteDeviceStore
 from .moderation.policy import OpenAIModerationPolicy
 from .router import router
 from .ws.voice import voice_endpoint
@@ -23,7 +23,7 @@ async def lifespan(app: FastAPI):
     # OPENAI_API_KEY (chave real só chega no item 0.3) usamos um placeholder —
     # só falha de verdade quando uma chamada à API for feita.
     app.state.client = AsyncOpenAI(api_key=settings.openai_api_key or "sk-not-set-see-env-example")
-    app.state.store = JSONDeviceStore(settings.device_store_path)
+    app.state.store = SqliteDeviceStore(settings.device_store_path)
     app.state.context_provider = NoOpContextProvider()
     app.state.moderation = OpenAIModerationPolicy(app.state.client)
     print(f"[BOOT] Servidor pronto (STT={settings.stt_model}, LLM={settings.llm_model}, "
@@ -32,6 +32,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         await app.state.client.close()
+        await app.state.store.close()
 
 
 app = FastAPI(title="Robot Tutor — Servidor", version="0.1.0", lifespan=lifespan)

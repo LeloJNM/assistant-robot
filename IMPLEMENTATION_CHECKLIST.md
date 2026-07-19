@@ -781,7 +781,144 @@
       `llm.py`/`stt.py` (usage p/ custo), `orchestrator.py` (moderação concorrente + filas),
       `ws/voice.py` (`[TIMING]`), `robot_voice_assistant_v5/{audio.h,audio.cpp,net.cpp}`
       (só `Serial.printf`), `server/tests/pipeline/{fakes,test_orchestrator_moderation,test_orchestrator_events}.py`.
-- [ ] 2.3 `DeviceStore` de produção (SQLite/Postgres) substituindo `JSONDeviceStore`.
+- [x] 2.3 `DeviceStore` de produção (SQLite/Postgres) substituindo `JSONDeviceStore`.
+      Feito em 2026-07-18: `SqliteDeviceStore` em `server/app/devices/store.py` substituindo o
+      `JSONDeviceStore` (removido), `server/scripts/migrate_devices_json_to_sqlite.py` novo,
+      `server/tests/conftest.py` novo, e 23 testes novos. A ABC `DeviceStore` **não mudou** —
+      os 5 métodos seguem sendo o contrato, como o briefing do item exigia. `DeviceSummary`
+      segue sem `secret`. `archive/` e `robot_voice_assistant_v5/` intocados (`git status`
+      confirmou 0 arquivos em ambos). Spec em
+      `docs/superpowers/specs/2026-07-18-sqlite-device-store-design.md`.
+      **Decisões tomadas com o usuário (via superpowers:brainstorming, 4 escolhas dele):**
+      (1) **`sqlite3` da stdlib + `asyncio.to_thread`, SQL cru, WAL — ZERO dependência nova.**
+      Postgres é servidor separado + `asyncpg` para 5 devices numa LAN (é a resposta do 2.5, não
+      de hoje); SQLModel/SQLAlchemy traria ORM + `greenlet` + driver e um idioma que não existe
+      em nenhum outro lugar do repo, para uma tabela de 3 colunas; **aiosqlite** foi descartado
+      com o argumento mais específico: seu trabalho inteiro é embrulhar `sqlite3` num thread, que
+      é exatamente o que `asyncio.to_thread` já faz — pagar uma dependência por açúcar sintático
+      não passa no padrão do 0.2. O `server/.venv` é Python 3.14.0 com SQLite **3.50.4**
+      embutido (conferido, não assumido).
+      (2) **Migração por script one-shot**, não import automático no boot (deixaria um caminho
+      que lê JSON vivo dentro do store para sempre) nem "nada + recadastro por auto-pareamento"
+      — esta última é **impossível** aqui, e não por preferência: 3 dos 5 devices reais
+      (`robot-f61b44`, `timing-test-1`, `timing-test-2`) carregam o `DEVICE_SHARED_SECRET`
+      **antigo** (`2da859d6…`), que não bate mais com o `server/.env`, então eles nunca
+      re-parearia; e `robot-382685` (a placa real) perderia sua config. `migrate()` é
+      **importável**, para o teste exercitar a migração de verdade em vez de um subprocesso.
+      (3) **`JSONDeviceStore` removido, sem dispatch** — sem campo novo em `Settings` e sem
+      detecção por extensão de arquivo, porque com uma implementação só não há entre o que
+      escolher. Duas vivas custariam dobrado a cada mudança na ABC, e um teste que passa contra
+      JSON deixa de provar o caminho de produção. As fixtures de `test_admin.py`/
+      `test_device_config_authz.py` passaram a semear pela **API do próprio store** (fixture
+      `seed_store` em `tests/conftest.py`) em vez de escrever um `devices.json` literal — o
+      teste passa a depender do contrato, não do formato em disco, e sobrevive à troca para
+      Postgres no 2.5.
+      (4) **`secret` em texto puro, `auth.py` intocado.** Hashear reescreveria
+      `authenticate_device` e transformaria o 2.3 em "persistência + modelo de auth" num diff só;
+      e compraria pouco, já que o mesmo segredo vive em claro no `secrets.h` da placa e no
+      `DEVICE_SHARED_SECRET` do `.env` — hashear 1 de 3 cópias não é fronteira de segurança.
+      Segue como dívida junto de prd.md §14 itens 8/13, a resolver no 2.5.
+      **Schema:** `devices(device_id TEXT PRIMARY KEY, secret TEXT, config TEXT NOT NULL
+      DEFAULT '{}')` + `PRAGMA user_version = 1` como seam de migração futura. `config` é blob
+      JSON e **não** colunas explodidas: `DeviceConfig` (Pydantic) segue sendo a fonte única da
+      verdade da forma, então um campo novo lá não exige `ALTER TABLE`, e nada consulta esses
+      campos (o único padrão de acesso é por `device_id`). `secret` anulável preserva a
+      semântica do store antigo (NULL = device conhecido e não pareado).
+      **Concorrência — é o conteúdo real do item.** UMA conexão (`check_same_thread=False`,
+      `isolation_level=None`) e um `asyncio.Lock` serializando **todo** acesso, leituras
+      inclusive: não custa nada nesta escala e troca corretude sutil por corretude óbvia.
+      `update_config` roda `BEGIN IMMEDIATE` → SELECT → merge → UPDATE → COMMIT como **uma**
+      função passada ao `to_thread`. Também trocado `model_copy(update=patch)` por
+      `model_validate({**current.model_dump(), **patch})`: o patch traz `vad` como dict e
+      `model_copy` **não valida**, então o campo viraria um dict cru dentro do modelo.
+      **BUGS REAIS ENCONTRADOS (2 de código, 1 de método):**
+      (1) **A migração congelava os defaults de hoje nos devices sem config.** `"config": {}` no
+      JSON significa "nada configurado, sirva os defaults do servidor **na leitura**" — e era
+      assim que os 4 devices sem config se comportavam. A 1ª versão do `migrate()` usava
+      `update_config(id, DeviceConfigUpdate())`, mas **`update_config` faz merge sobre um
+      `DeviceConfig` completo**, então um patch vazio materializa os defaults vigentes na linha.
+      Causa raiz: usar a API de *update parcial* para *importar*, sendo que ela tem semântica de
+      merge, não de cópia. Efeito: os 4 devices ficariam pinados em `volume=80, voice=alloy` para
+      sempre e um `DEFAULT_VOLUME` novo no `.env` deixaria de alcançá-los **em silêncio**. Pego
+      inspecionando o banco migrado a partir do `data/devices.json` real (não por teste — o teste
+      veio depois, como RED). Corrigido com `INSERT` direto preservando o `config` **verbatim**;
+      confirmado no banco real: os 4 voltaram a `{}` e o `GET /devices` os serve com os defaults
+      resolvidos na leitura.
+      (2) **A suíte de testes materializava o banco de PRODUÇÃO dentro do repo.**
+      `SqliteDeviceStore.__init__` cria o arquivo **avidamente** (`mkdir` + `CREATE TABLE`),
+      diferente do `JSONDeviceStore`, que só escrevia no `_flush()`. `test_static.py` sobe
+      `TestClient(app)` sem patchar `device_store_path` (não tem relação com o store), então a
+      lifespan abria o **default empacotado** e criava `server/data/devices.db` a cada `pytest`.
+      Causa raiz: a troca de "escrita preguiçosa" para "criação no construtor" mudou o efeito
+      colateral de instanciar o store, e a suíte dependia da preguiça sem saber. Corrigido com o
+      fixture **autouse** `isolate_device_store` (protege todo teste futuro, não só os de hoje)
+      + 2 testes de guarda em `tests/test_store_isolation.py`.
+      (3) **De método, e vale registrar:** a 1ª tentativa de provar que o teste de concorrência
+      "morde" fez um patch que casou a **primeira** ocorrência de `async def update_config` no
+      arquivo — que é a da **ABC**, não a da implementação concreta. Os testes seguiram verdes e
+      isso quase virou "provado". Refeito ancorando a busca em `class SqliteDeviceStore`. Lição:
+      um experimento de sabotagem que dá verde é suspeito por definição — verificar que a
+      sabotagem pegou no alvo antes de acreditar no resultado.
+      **Achado de ambiente (não é bug do código):** `server/.env` (gitignored) fixava
+      `DEVICE_STORE_PATH=./data/devices.json`, que **sobrescreveria** o default novo e apontaria
+      o SQLite para o arquivo JSON. Comentado no `.env` local. Confirmado o que acontece nesse
+      caso, em vez de supor: `sqlite3.DatabaseError: file is not a database` **na construção**,
+      ou seja, o servidor não sobe — falha alta e imediata, não corrupção silenciosa.
+      **prd.md §14 item 9 resolvido aqui** (a própria dívida pedia "resolver antes de depender de
+      persistência real", que é este item): `device_store_path` passa a ter default **absoluto
+      ancorado em `Path(__file__)`** → `server/data/devices.db`. Um caminho de **banco** relativo
+      ao cwd é pior que um JSON relativo — com o cwd errado o SQLite cria um banco **vazio em
+      silêncio** e todo device re-pareia, em vez de só não achar o arquivo. Mesmo remédio do
+      `_ENV_FILE` (0.3) e do `static_dir` (1.5).
+      **TDD:** 23 testes escritos **antes** e vistos falhar primeiro. O 1º RED foi só
+      `ImportError` na coleção, o que não prova que cada teste exercita algo — então subi um
+      **stub** com `NotImplementedError` para obter RED **por teste**: 20 falhas individuais, 0
+      passando. Cobrem os 5 métodos da ABC, update parcial preservando `persona`/`vad`,
+      `get_config` de device inexistente devolvendo defaults, `list_devices` sem `secret`
+      (conferido no payload **serializado**, não só no modelo), `asyncio.gather` sem perda de
+      update, persistência entre fechar e reabrir o store, e 6 de migração com fixture.
+      **Nenhum teste passou de primeira sem RED.** Dois deles tiveram o RED **provado por
+      sabotagem**, não só por ausência de feature: (a) reescrevendo `update_config` na forma
+      ingênua realista (read e write como duas idas ao `_run`, liberando o lock no meio) o teste
+      de concorrência falha com `assert 80 == 11` — 3 dos 4 updates perdidos, só o último
+      sobrevivendo; (b) desligando o fixture autouse, os 2 testes de isolamento falham. Sem isso
+      eu não saberia se passavam por acidente, já que o `asyncio.Lock` sozinho poderia carregá-los.
+      **Comandos rodados e resultado observado:**
+      - `python -m py_compile` nos 8 módulos tocados → exit 0, sem erro.
+      - `cd server && pytest` → **70 passed** (47 antes + 23 novos). Warnings: só os
+        `InsecureKeyLengthWarning` pré-existentes (dívida §14 item 8) e a deprecação
+        httpx/Starlette do `TestClient` — nenhum introduzido aqui.
+      - Migração contra o `data/devices.json` **real** (5 devices) para um banco isolado no
+        scratchpad → `OK: 5 device(s) migrado(s)`; `PRAGMA journal_mode` = **wal**,
+        `user_version` = **1**, `integrity_check` = **ok**; `robot-382685` manteve
+        `volume=71, voice=echo` e os outros 4 mantiveram `config={}` (verbatim, após o fix do bug 1).
+      - Servidor real de pé (`server\.venv\Scripts\python.exe -m uvicorn server.app.main:app
+        --host 0.0.0.0 --port 8000`) com `DEVICE_STORE_PATH` apontando para o banco isolado:
+        `POST /admin/login` senha certa → **200** + token; senha errada → **401**.
+        `GET /devices` → **200** com os **5 devices**, e **0 ocorrências** da substring `secret`
+        ou de qualquer um dos dois segredos reais no payload — enquanto o banco tem **5 secrets
+        não-nulos** (contados no SQLite), que é o que faz a checagem valer alguma coisa.
+        `PUT /devices/robot-382685/config {"volume":42,"voice":"sage"}` (parcial) → **200**;
+        `GET` seguinte refletiu **e** preservou `moderation_level=adult`, `vad` e `persona`.
+      - **Restart real do processo** (kill + subir de novo) → `GET` devolveu `volume=42,
+        voice=sage` — a config sobreviveu, que é o ponto do item. Original restaurado depois
+        (`volume=71, voice=echo`, confirmado por `GET`).
+      - `register()` ao vivo: `POST /auth/device` com um `device_id` novo → **200**, e o device
+        apareceu no `GET /devices` seguinte (auto-pareamento gravando no store novo).
+      - **`data/devices.json` real intocado:** SHA256 `a32b5792…35aa` **idêntico** antes e depois
+        de tudo (migração leu, nunca escreveu). `git status` em `archive/` e
+        `robot_voice_assistant_v5/` → 0 arquivos.
+      **Fora de escopo, registrado e não feito:** nada de 2.1/2.4/2.5/2.6 nem firmware. O
+      **prd.md §14 item 11** (`models.py` só valida `volume`; `vad`/`persona`/`voice`/
+      `moderation_level` seguem sem faixa nem `max_length` no `PUT`) **continua aberto** — é
+      validação de modelo, não de persistência, e o store novo persiste fielmente o que o
+      Pydantic deixar passar. O hash do `secret` e o Postgres ficam para o 2.5. Também não
+      feito: nenhum teste com a **placa real** contra o store SQLite — o item é de persistência
+      de servidor e foi verificado por curl + restart; o ciclo com hardware é o 1.7, já fechado
+      contra a interface que não mudou. E a migração **não foi rodada no banco de produção
+      final** (`server/data/devices.db`): rodei só contra um destino isolado, para não criar
+      estado real sem o usuário pedir — o comando está documentado no `.env.example` e no
+      cabeçalho do script.
 - [ ] 2.4 App nativo + BLE provisioning; barge-in; monitor de bateria (🔁 resolver GPIO do
       BAT_ADC quando o datasheet voltar).
 - [ ] 2.5 Contas de usuário (multi-tenant) substituindo senha admin única.
