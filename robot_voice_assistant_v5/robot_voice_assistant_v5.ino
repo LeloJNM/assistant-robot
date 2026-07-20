@@ -140,8 +140,13 @@ void setup() {
       Serial.printf("[AUTH] Retry %d/3...\n", authRetries);
       showErrorLEDs(2);
       if (authRetries >= 3) {
-        Serial.println("[FATAL] Auth failed after 3 retries. Restarting...");
-        ESP.restart();
+        // Servidor inalcançável (IP trocou, servidor fora do ar) ou pareamento
+        // recusado. Antes isto reiniciava, o que com o servidor fora virava loop
+        // de reboot eterno — e como handleGPIO0Button() só roda no loop(), que
+        // nunca é alcançado nesse loop, o long-press de 10 s pro portal ficava
+        // impossível de acionar. Cai no portal como o gatilho 2 do Wi-Fi faz
+        // (linha ~125), pra o usuário corrigir a URL do servidor pelo celular.
+        runProvisioningPortal("3 falhas de auth no boot (servidor inalcancavel?)");
       }
       showBootStage(CRGB(255, 200, 0), 4);
       delay(2000);
