@@ -998,7 +998,7 @@
       ignora e a leitura alta não acende LED); o firmware limpo está compilado e pronto — regravá-lo
       é opcional e custa outro ritual de download.
 - [ ] 2.5 Contas de usuário (multi-tenant) substituindo senha admin única.
-- [ ] 2.6 Abstração `VoiceEngine` — seam para trocar o pipeline discreto pelo modo realtime da
+- [x] 2.6 Abstração `VoiceEngine` — seam para trocar o pipeline discreto pelo modo realtime da
       OpenAI sem reescrever o servidor.
       Decisão (2026-07-16, brainstorming com o usuário): abstrair o **turno inteiro**
       (STT+LLM+TTS) atrás de um `Protocol` `VoiceEngine.run_turn(client, device_id, wav_bytes,
@@ -1017,6 +1017,53 @@
       Verificação (quando implementado): `DiscretePipelineEngine` produz os mesmos eventos que
       `run_pipeline` produzia antes (regressão comportamental zero); testes migram para
       exercitar via `run_turn`.
+      **Feito em 2026-07-20 (TDD, regressão comportamental zero):**
+      **Decisões tomadas:**
+      - Novo `server/app/pipeline/engine.py`: `VoiceEngine` como `Protocol`
+        (`@runtime_checkable`, para o teste do seam checar `isinstance`) com `run_turn(...)` de
+        assinatura IDÊNTICA ao `run_pipeline` (orchestrator.py:87). `context_provider`/`moderation`
+        seguem na assinatura mas documentados como opcionais na semântica — um `RealtimeEngine`
+        pode não usá-los da mesma forma.
+      - `DiscretePipelineEngine.run_turn` ENVOLVE o `run_pipeline` (não move o código). O embrulho
+        NÃO é o `async for ev in run_pipeline(...): yield ev` ingênuo: usei
+        `inner = run_pipeline(...)` com `try/finally: await inner.aclose()`. Motivo real (não
+        cosmético): um `async for` não fecha o iterador de origem quando o consumidor abandona o
+        gerador de fora — o `GeneratorExit` do `aclose()` do `run_turn` interrompe o laço sem tocar
+        o `inner`, e o `finally` do `run_pipeline` que cancela o `mod_task` (orchestrator.py:278-282)
+        só rodaria na coleta de lixo (não-determinístico). Fechando o `inner` na mão, o cancelamento
+        da moderação volta a disparar na hora, como acontecia sem o embrulho.
+      - `get_engine(name)`: `"discrete"` → `DiscretePipelineEngine()`; nome desconhecido levanta
+        `ValueError` claro (com o nome ruim na mensagem) na subida — nada de default silencioso.
+      - Novo campo `Settings.voice_engine: str = "discrete"` (perto dos modelos), espelhado em
+        `.env.example`. `app.state.engine = get_engine(settings.voice_engine)` na lifespan
+        (main.py), junto das outras dependências singleton. `ws/voice.py` passou a chamar
+        `app.state.engine.run_turn(...)` com os MESMOS argumentos; removido o import direto de
+        `run_pipeline`. Nenhuma outra mudança de comportamento no handler.
+      **Comandos rodados e resultado observado:**
+      - Baseline `cd server && .venv/Scripts/python -m pytest -q` ANTES de mexer → **103 passed**
+        (confirma o número do 2.4).
+      - TDD: escrevi `tests/pipeline/test_engine.py` primeiro; rodei e vi falhar por
+        `ModuleNotFoundError: No module named 'app.pipeline.engine'` (RED correto), depois criei o
+        módulo (GREEN). O teste de `aclose` falhou na 1a versão por um motivo REAL do orquestrador
+        (não bug meu): o `mod_task` só é criado em orchestrator.py:143, DEPOIS do evento
+        `transcription`, e só começa a rodar quando o turno trava no portão de moderação — então
+        abortar logo após a transcrição cancelava uma task que nunca rodou. Reescrevi o teste para
+        um consumidor em background que corre até travar no portão (moderação lenta 5s), então
+        abandona o gerador; aí o cancelamento é observável.
+      - Migrei `test_orchestrator_events.py` e `test_orchestrator_moderation.py` para drenar via
+        `DiscretePipelineEngine().run_turn(...)` em vez de `run_pipeline` direto — MESMAS asserções
+        de sequência de eventos, continuam verdes (é a prova de que o embrulho não reordena nem
+        perde evento).
+      - `py_compile` nos módulos tocados → OK. Suíte completa → **106 passed** (103 + 3 do seam:
+        `get_engine("discrete")`, `get_engine("inexistente")` levanta, e a propagação de `aclose`
+        cancelando o `mod_task`). O teste de `aclose` roda em ~0.15s (cancelamento imediato, não
+        espera os 5s da moderação — confirma que o fechamento propaga).
+      **Bugs reais:** nenhum no orquestrador; a lição do teste de `aclose` (onde/quando o `mod_task`
+      nasce e roda) era só sobre montar o teste no ponto certo.
+      **Fora de escopo, registrado e não feito:** o `RealtimeEngine` — exige mudar o protocolo WS
+      (hoje 1 WAV completo por turno; realtime é full-duplex com VAD no servidor) e o firmware; fica
+      para quando o modo realtime for priorizado. Smoke ao vivo (uvicorn + `ws_voice_test_client.py`)
+      não rodado: opcional, nenhum comportamento muda e exigiria chave OpenAI real.
 
 ---
 

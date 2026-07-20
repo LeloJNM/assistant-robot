@@ -5,6 +5,10 @@ paralelo, com um portão na SAÍDA DE ÁUDIO. O ganho de latência é secundári
 diante do risco: sem o portão, conteúdo bloqueado vaza como áudio. Por isso o
 invariante é fixado nos dois sentidos — bloqueando e liberando — e sempre com a
 moderação MAIS LENTA que o LLM, que é a única situação em que a corrida existe.
+
+Desde o checklist 2.6 o turno é exercitado via `DiscretePipelineEngine.run_turn`
+(o embrulho do `run_pipeline` no seam `VoiceEngine`): o invariante do portão tem
+que valer igual através do embrulho.
 """
 from __future__ import annotations
 
@@ -13,7 +17,7 @@ import asyncio
 from fakes import FakeClient, FakeContext, FakeModeration, collect, event_types
 
 from app.models import DeviceConfig
-from app.pipeline.orchestrator import run_pipeline
+from app.pipeline.engine import DiscretePipelineEngine
 
 # Moderação bem mais lenta que o LLM: sem isso a corrida nunca acontece e os
 # testes passariam por acidente mesmo com uma implementação errada.
@@ -38,7 +42,7 @@ def _run(client, moderation) -> list[dict]:
 
 async def _arun(client, moderation) -> list[dict]:
     return await collect(
-        run_pipeline(
+        DiscretePipelineEngine().run_turn(
             client,
             "dev-teste",
             b"RIFF" + b"\x00" * 32000,

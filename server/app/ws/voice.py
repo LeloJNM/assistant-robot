@@ -21,7 +21,6 @@ from fastapi import WebSocket, WebSocketDisconnect
 from ..auth import verify_token
 from ..devices.telemetry import parse_battery_message
 from ..models import DeviceConfig
-from ..pipeline.orchestrator import run_pipeline
 
 
 class ConnectionHub:
@@ -110,7 +109,7 @@ async def voice_endpoint(websocket: WebSocket) -> None:
 
             config = await app.state.store.get_config(device_id)
             first_pcm = True
-            async for ev in run_pipeline(
+            async for ev in app.state.engine.run_turn(
                 app.state.client,
                 device_id,
                 wav,

@@ -43,6 +43,12 @@ class Settings(BaseSettings):
     tts_model: str = "gpt-4o-mini-tts"
     moderation_model: str = "omni-moderation-latest"
 
+    # Motor de voz (seam VoiceEngine, checklist 2.6): "discrete" usa o pipeline
+    # STT→LLM→TTS de hoje. Único valor implementado — "realtime" (modo áudio↔áudio
+    # da OpenAI) ainda não existe; um nome desconhecido derruba o boot em vez de
+    # cair em default silencioso (ver get_engine em pipeline/engine.py).
+    voice_engine: str = "discrete"
+
     # Áudio
     tts_sample_rate: int = 24000
     output_sample_rate: int = 16000

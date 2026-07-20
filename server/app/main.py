@@ -12,6 +12,7 @@ from .context.provider import NoOpContextProvider
 from .devices.store import SqliteDeviceStore
 from .devices.telemetry import TelemetryStore
 from .moderation.policy import OpenAIModerationPolicy
+from .pipeline.engine import get_engine
 from .router import router
 from .ws.voice import voice_endpoint
 
@@ -30,6 +31,10 @@ async def lifespan(app: FastAPI):
     app.state.telemetry = TelemetryStore()
     app.state.context_provider = NoOpContextProvider()
     app.state.moderation = OpenAIModerationPolicy(app.state.client)
+    # Motor de voz atrás do seam VoiceEngine (checklist 2.6): resolvido na subida
+    # a partir de settings.voice_engine. Nome inválido levanta aqui e derruba o
+    # boot — nunca cai em default silencioso.
+    app.state.engine = get_engine(settings.voice_engine)
     print(f"[BOOT] Servidor pronto (STT={settings.stt_model}, LLM={settings.llm_model}, "
           f"TTS={settings.tts_model}, out={settings.output_sample_rate} Hz)")
     try:

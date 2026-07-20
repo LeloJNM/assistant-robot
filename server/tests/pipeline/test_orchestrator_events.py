@@ -5,6 +5,11 @@ Fixado antes de desacoplar o TTS do consumo do LLM (Etapa 2(b) do checklist
 que reordena o TRABALHO mas não pode reordenar a SAÍDA: o firmware trata
 tts_start/BINARY/tts_done como uma sequência por frase (net.cpp:214-291) e
 `done` como o fim do ciclo.
+
+Desde o checklist 2.6 estes eventos são drenados via `DiscretePipelineEngine.
+run_turn` (o embrulho do `run_pipeline` no seam `VoiceEngine`), não do
+`run_pipeline` direto: a MESMA sequência de eventos aqui é a prova de que o
+embrulho não reordena nem perde nada.
 """
 from __future__ import annotations
 
@@ -13,7 +18,7 @@ import asyncio
 from fakes import FakeClient, FakeContext, FakeModeration, collect, event_types
 
 from app.models import DeviceConfig
-from app.pipeline.orchestrator import run_pipeline
+from app.pipeline.engine import DiscretePipelineEngine
 
 # Três frases fechadas, todas acima de _MIN_SENTENCE_CHARS (sentences.py), para
 # o turno ter mesmo mais de um bloco de TTS — é entre eles que a implementação
@@ -29,7 +34,7 @@ def _run(**kw) -> list[dict]:
     client = FakeClient(tokens=_TOKENS, **kw)
     events = asyncio.run(
         collect(
-            run_pipeline(
+            DiscretePipelineEngine().run_turn(
                 client,
                 "dev-teste",
                 b"RIFF" + b"\x00" * 32000,
