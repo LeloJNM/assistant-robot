@@ -1,0 +1,47 @@
+# Config de deploy no Fly.io. Rode `fly deploy` a partir de server/ (este dir é o
+# build context: o Dockerfile, requirements.txt e app/ estão aqui).
+#
+# `app` é o nome global do seu app no Fly — troque por um nome livre; ele vira o
+# domínio https://<app>.fly.dev. Se usar `fly launch`, ele preenche/ajusta isto.
+app = "robot-tutor-CHANGE-ME"
+
+# São Paulo — menor latência para o robô e para você no Brasil.
+primary_region = "gru"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  # Aponta o SQLite para o volume persistente (redundante com o ENV do Dockerfile,
+  # mas explícito aqui para quem lê só o fly.toml).
+  DEVICE_STORE_PATH = "/data/devices.db"
+
+# Volume persistente para o banco de devices (config + secrets de pareamento).
+# Sobrevive a deploys e restarts. Crie uma vez com:
+#   fly volumes create data --region gru --size 1
+[[mounts]]
+  source = "data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  # Sempre-ligado, instância única: protege o estado em memória (ConnectionHub de
+  # WS ativos, TelemetryStore de bateria) e evita cold-start derrubando o WS do robô.
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+  # Healthcheck HTTP no /health (já existe no servidor).
+  [[http_service.checks]]
+    method = "get"
+    path = "/health"
+    interval = "15s"
+    timeout = "2s"
+    grace_period = "10s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  # 512MB dá folga para numpy+scipy+openai+uvicorn. Se quiser cortar custo e o
+  # uso couber, dá para testar 256mb — mas 256 arrisca OOM-kill silencioso.
+  memory = "512mb"

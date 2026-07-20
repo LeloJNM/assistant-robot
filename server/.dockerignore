@@ -1,0 +1,14 @@
+# Nunca subir para a imagem: ambiente local, banco com secrets de pareamento,
+# .env com chaves, caches e artefatos de teste.
+.venv/
+venv/
+data/
+.env
+*.db
+*.db-wal
+*.db-shm
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+scripts/

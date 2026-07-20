@@ -76,6 +76,62 @@ curl http://localhost:8000/health
 # -> {"status":"ok"}
 ```
 
+### Acesso remoto fora de casa (ngrok)
+
+Para alcançar o servidor de qualquer lugar (fora da LAN), sem IP fixo nem
+port-forward, um túnel ngrok expõe a porta `8000` local sob um domínio HTTPS
+público. **O PC precisa ficar ligado** com o servidor e o túnel rodando — é a opção
+de MVP. Para não depender do PC, faça deploy em nuvem (ver `server/Dockerfile` +
+`server/fly.toml`).
+
+Reserve um **domínio estático grátis** (1 por conta) no painel do ngrok. Ele é
+permanente ("yours forever"), então você configura o firmware uma vez só e nunca
+mais reflasha por causa da URL.
+
+1. Suba o servidor local (seção 1) e, noutro terminal, o túnel amarrado ao seu
+   domínio fixo:
+
+   ```powershell
+   ngrok http --url=https://<seu-dominio>.ngrok-free.dev 8000
+   ```
+
+2. No firmware, aponte `BOOT_SERVER_URL` para esse domínio (uma vez; reflashe com
+   `--clean`, ver seção 4):
+
+   ```c
+   #define BOOT_SERVER_URL "https://<seu-dominio>.ngrok-free.dev"
+   ```
+
+Para não digitar a flag toda vez, fixe o túnel no `ngrok.yml`
+(`%LOCALAPPDATA%\ngrok\ngrok.yml`) e rode só `ngrok start robot`:
+
+```yaml
+version: "2"
+authtoken: SEU_AUTHTOKEN
+tunnels:
+  robot:
+    proto: http
+    addr: 8000
+    domain: <seu-dominio>.ngrok-free.dev
+```
+
+**Subir servidor + túnel junto com o PC:** salve um `.bat` na pasta de
+inicialização (Win+R → `shell:startup`):
+
+```bat
+@echo off
+cd /d C:\Users\lelo\assistant-robot\server
+start "servidor" .venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+start "ngrok" ngrok start robot
+```
+
+**Antes de deixar aberto na internet**, endureça o essencial no `server/.env`:
+`JWT_SECRET` e `ADMIN_PASSWORD` fortes, e desligue o auto-pareamento
+(`AUTH_ALLOW_AUTO_PAIR=false`) depois do robô parear uma vez — ver dívidas técnicas
+ao final deste README. No plano gratuito, abrir a PWA `/app` no **navegador** mostra
+uma página de aviso do ngrok na primeira visita (só clicar para prosseguir); o
+ESP32 não é afetado.
+
 ### Rodando os testes
 
 ```powershell
