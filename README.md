@@ -5,17 +5,20 @@ plano de controle (`server/`, FastAPI). Detalhes de arquitetura e decisões em `
 histórico completo de implementação (com bugs encontrados, decisões tomadas com o usuário e
 comandos de verificação) em `IMPLEMENTATION_CHECKLIST.md`.
 
-**Estado atual (2026-07-17): Fase 0 (fundação) e Fase 1 (plano de controle) completas.**
-Servidor, firmware, provisionamento Wi-Fi via SoftAP, rollback de config, auth de admin, PWA
-de configuração e o ciclo ponta-a-ponta com hardware real foram validados. Fase 2 (RAG real,
-app nativo, multi-tenant, modo realtime da OpenAI) está em backlog — ver seção final do
-checklist.
+**Estado atual (2026-07-20): Fase 0 (fundação), Fase 1 (plano de controle) e boa parte da
+Fase 2 completas.** Servidor, firmware, provisionamento Wi-Fi via SoftAP, rollback de config,
+auth de admin, PWA de configuração, `DeviceStore` em SQLite, monitor de bateria e o ciclo
+ponta-a-ponta com hardware real foram validados. O **modo de voz realtime** da OpenAI
+(áudio↔áudio, half-duplex) já está implementado e é selecionável **por device** no app, ao lado
+do modo discreto (STT→LLM→TTS). Em backlog: RAG real, app nativo, multi-tenant, full-duplex/
+barge-in — ver seção final do checklist.
 
 ## Visão geral da arquitetura
 
-- **`server/`** (FastAPI + Python 3.14) — autentica devices e admin, roda o pipeline de voz
-  (STT → LLM → TTS via OpenAI), guarda a config de cada device (`DeviceStore`, hoje um
-  `devices.json`), serve a PWA de administração em `/app` e fala com o firmware por
+- **`server/`** (FastAPI + Python 3.14) — autentica devices e admin, roda o turno de voz por
+  trás do seam `VoiceEngine` (dois motores: **discreto** STT→LLM→TTS e **realtime** áudio↔áudio,
+  escolhidos por device), guarda a config de cada device (`DeviceStore` em SQLite,
+  `server/data/devices.db`), serve a PWA de administração em `/app` e fala com o firmware por
   WebSocket (`/esp32/voice`).
 - **`robot_voice_assistant_v5/`** (firmware Arduino/ESP32-S3) — grava áudio do mic, manda pro
   servidor, toca a resposta no alto-falante, mostra estado em LEDs, e tem um modo
@@ -48,13 +51,23 @@ Copie `server/.env.example` para `server/.env` e preencha pelo menos:
 
 | Variável | Para quê |
 |---|---|
-| `OPENAI_API_KEY` | pipeline de voz (STT/LLM/TTS/moderação) |
+| `OPENAI_API_KEY` | pipeline de voz (STT/LLM/TTS/moderação **e** modo realtime) |
 | `JWT_SECRET` | assina os tokens de device e admin — troque o default em produção |
 | `DEVICE_SHARED_SECRET` | segredo do auto-pareamento de devices novos |
 | `ADMIN_PASSWORD` | login do painel PWA (`POST /admin/login`); **vazio = login desabilitado (fail-closed)** |
 
 Sem essas variáveis o servidor sobe normalmente, mas auth de device, pipeline de voz e login
 de admin falham na hora de usar.
+
+Opcionais úteis (defaults de fábrica; o app sobrescreve por device):
+
+| Variável | Default | Para quê |
+|---|---|---|
+| `VOICE_ENGINE` | `discrete` | motor de voz de fábrica para device novo: `discrete` ou `realtime` |
+| `REALTIME_MODEL` | `gpt-realtime-2.1-mini` | modelo do modo realtime (`gpt-realtime-2.1-mini` ou `gpt-realtime-2.1`) |
+
+Todas as variáveis espelham `server/app/config.py:Settings` — ver `server/.env.example` para a
+lista completa (modelos STT/LLM/TTS, taxas de áudio, câmbio do resumo de custo, etc.).
 
 ### Verificação rápida
 
@@ -83,24 +96,45 @@ Com o servidor de pé e `ADMIN_PASSWORD` configurado, acesse:
 http://<host>:8000/app/
 ```
 
-Login com a senha de admin → lista os devices cadastrados → editar voz, persona, nível de
-moderação e volume de cada um → `Salvar` empurra a config via `PUT
+Login com a senha de admin → lista os devices cadastrados → editar voz, **modo de voz**,
+persona, nível de moderação e volume de cada um → `Salvar` empurra a config via `PUT
 /devices/{id}/config` (aplicada ao vivo no device conectado via WebSocket, sem precisar de
 reboot). É instalável como PWA (manifest + service worker com precache do shell; as chamadas
 de API nunca são cacheadas).
+
+O seletor **Modo de voz** escolhe entre `Discreto` e `Realtime`; ao escolher `Realtime`,
+aparece um segundo seletor **Modelo realtime** (`Mini` ou `Completo`). O `Salvar` envia só o
+campo que mudou (diff), e valores fora da allowlist são rejeitados pelo servidor com `422`.
+
+### Modos de voz (discreto vs realtime)
+
+O turno de voz roda por trás do seam `VoiceEngine`, com dois motores intercambiáveis
+**por device** (o firmware é oblívio a qual rodou — continua mandando 1 WAV por turno e
+recebendo PCM+eventos de volta):
+
+- **`discrete`** — pipeline em três etapas STT → LLM → TTS (o de sempre).
+- **`realtime`** — um único modelo áudio↔áudio da OpenAI (menor latência, fala mais natural),
+  half-duplex (escuta → depois fala; sem barge-in). Lê `realtime_model` da config do device
+  (`gpt-realtime-2.1-mini` ou `gpt-realtime-2.1`). Requer `OPENAI_API_KEY` válida.
+
+Escolha o motor pelo app (seção 2) ou defina o default de fábrica via `VOICE_ENGINE`/
+`REALTIME_MODEL` no `.env`.
 
 ## 3. Testando o pipeline de voz sem hardware
 
 Com o servidor de pé, `server/scripts/ws_voice_test_client.py` simula um device: pareia
 sozinho, sintetiza um áudio de entrada em PT-BR via TTS da OpenAI, envia pelo WebSocket de voz
-e salva a resposta em `.wav`:
+e salva a resposta em `.wav`. Rode **como módulo, a partir da raiz do repo**:
 
 ```powershell
-server\.venv\Scripts\python.exe server\scripts\ws_voice_test_client.py
+server\.venv\Scripts\python.exe -m server.scripts.ws_voice_test_client
+# frase customizada:
+server\.venv\Scripts\python.exe -m server.scripts.ws_voice_test_client --text "Quanto é 7 vezes 8?"
 ```
 
 Saída em `server/scripts/output/` (gitignored). Útil para validar transcrição → resposta →
-TTS sem precisar da placa física.
+TTS sem precisar da placa física. Ele exercita o motor configurado para aquele device: para ver
+um turno **realtime**, configure o device em `voice_engine=realtime` pelo app antes de rodar.
 
 ## 4. Rodando com o ESP32 (firmware `robot_voice_assistant_v5/`)
 

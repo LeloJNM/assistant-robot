@@ -1064,6 +1064,86 @@
       (hoje 1 WAV completo por turno; realtime é full-duplex com VAD no servidor) e o firmware; fica
       para quando o modo realtime for priorizado. Smoke ao vivo (uvicorn + `ws_voice_test_client.py`)
       não rodado: opcional, nenhum comportamento muda e exigiria chave OpenAI real.
+- [x] 2.6.1 `RealtimeEngine` (half-duplex) + seleção de modo por device.
+      Design em `docs/superpowers/specs/2026-07-20-realtime-engine-design.md` (fechado com o
+      usuário). A renegociação de escopo derrubou a premissa cara do 2.6: a motivação do realtime
+      é **latência/naturalidade, NÃO barge-in** — sem barge-in não há mic aberto durante a fala,
+      logo nada de AEC/full-duplex. O robô mantém escuta→fala (1 WAV/turno) e o device continua
+      **oblívio** a qual motor rodou. Firmware e protocolo WS **não mudam** — é exatamente o
+      cenário do seam do 2.6.
+      **Feito em 2026-07-20 (TDD, regressão comportamental zero):**
+      **Superfície da Realtime API confirmada (WebFetch do design + código do SDK `openai==2.45.0`),
+      não chutada:** `client.realtime.connect(model=...)` (GA, async CM; `beta.realtime` é o alias
+      deprecado) → conexão com `session.update`, `conversation.item.create`,
+      `input_audio_buffer.append/commit`, `response.create`, iterável via `async for event in conn`.
+      Áudio: PCM é `{"type":"audio/pcm","rate":24000}` e **só 24 kHz é aceito**
+      (`realtime_audio_formats_param.AudioPCM`) — confirma a premissa do design (entrada 16k→24k,
+      saída 24k→16k). Eventos: entrada `conversation.item.input_audio_transcription.completed`
+      (`.transcript`); texto da saída `response.output_audio_transcript.delta` (`.delta`); áudio da
+      saída `response.output_audio.delta` (`.delta` base64); `response.done` (`.response.usage`);
+      `error` (`.error`). Vozes incluem `marin`/`cedar`/`alloy`/… → `config.voice` mapeia direto.
+      Modelos `gpt-realtime-2.1`/`-mini` presentes no Literal do SDK. **Nada divergiu do design.**
+      **Decisões tomadas:**
+      - Novo `server/app/pipeline/realtime.py`:`RealtimeEngine.run_turn(...)` com assinatura/eventos
+        IDÊNTICOS ao seam. Por turno, stateless: abre a sessão em `config.realtime_model`,
+        `session.update` (instructions=persona, voz=config.voice, transcrição da entrada ligada,
+        saída PCM16 24 kHz, `turn_detection=None` — a resposta é disparada na mão porque o device
+        manda 1 WAV/turno), re-injeta `history` como itens de TEXTO (input_text/output_text — nada
+        de re-enviar áudio antigo), sobe o WAV (parse via `wave` da stdlib → 16k→24k → append+commit
+        → response.create) e traduz os eventos de volta. `context_provider` fica na assinatura mas
+        NÃO é usado (a Realtime tem contexto próprio).
+      - **Portão de moderação (paridade com o discreto, só ENTRADA):** `moderation.check` dispara
+        sobre a transcrição da entrada; os deltas de áudio/texto ficam GATED até o veredito.
+        Bloqueado → descarta a resposta e fala a MESMA recusa do discreto via `_speak`/`stream_pcm16k`.
+        O detalhe fino que os testes fixam: os deltas de áudio são bufferizados EM ORDEM DE CHEGADA
+        e o resampler processa os mesmos bytes independentemente de quando o veredito chega, então o
+        número de frames PCM (=ceil(total/`_PCM_CHUNK_BYTES`)) e a sequência observável são idênticos
+        com moderação rápida (ao vivo) ou lenta (segura e libera no fim). Sem isso, o teste de
+        "mesma sequência" flutuaria.
+      - **Áudio:** reuso do caminho de saída do `_speak` (mesmo `tts_start`/PCM/`tts_done` que o
+        firmware espera) e do `StreamingResampler` (24k→16k). Novo `resample_pcm16_to_24k` em
+        `transcode.py` para a entrada (up=3/down=2), batch porque é 1 WAV/turno. Zero dependência nova.
+      - **`aclose`:** o `run_turn` abre a sessão com `async with client.realtime.connect(...)`, então
+        abandonar o gerador (GeneratorExit) fecha a conexão no `__aexit__`; um `finally` externo ainda
+        cancela o `mod_task`, espelhando o cuidado do `DiscretePipelineEngine`.
+      - **Seleção por device:** `get_engine("realtime")` → `RealtimeEngine`. O singleton
+        `app.state.engine` virou o registro `app.state.engines` (dict nome→instância, montado no boot
+        a partir de `VOICE_ENGINES`); `ws/voice.py` escolhe o motor POR TURNO por `config.voice_engine`
+        (o `RealtimeEngine` lê `config.realtime_model` sozinho — trocar de modelo é só editar a config).
+      - **Config/validação:** `Settings.realtime_model` (default `gpt-realtime-2.1-mini`) +
+        allowlist `REALTIME_MODELS` (fonte única: valida o PUT e alimenta a PWA), espelhados no
+        `.env.example`. `DeviceConfig` ganhou `voice_engine`/`realtime_model` (defaults de fábrica =
+        Settings) e `DeviceConfigUpdate` os dois opcionais, com field validators (`voice_engine ∈
+        {discrete,realtime}`, `realtime_model ∈ REALTIME_MODELS`) → PUT inválido devolve 422.
+      - **PWA:** `<select>` "Modo de voz" + `<select>` "Modelo realtime" condicional (aparece só no
+        modo Realtime, mesmo padrão do `voice-custom`), listando os modelos espelhando a allowlist;
+        integrado ao openEditor/buildDiff/onSave no padrão diff-only (o modelo realtime só entra no
+        diff quando o modo é Realtime).
+      - **Custo:** `PRICES_REALTIME` + `log_realtime_cost_summary` em `cost.py`, com tarifa POR
+        MODELO (mini $10/$20, full $32/$64 por 1M tokens de áudio in/out) — sem tentar encaixar na
+        contabilidade STT+LLM+TTS. Tokens de texto entram só como informação.
+      **Comandos rodados e resultado observado:**
+      - Baseline `cd server && .venv/Scripts/python -m pytest -q` ANTES de mexer → **106 passed**
+        (confirma o número do 2.6).
+      - TDD: `test_transcode.py` (input 16k→24k) e `test_realtime.py` escritos primeiro; vistos
+        falhar por `ImportError` (RED correto), depois GREEN. `test_realtime.py` cobre: seam
+        (`get_engine("realtime")`), sequência `tts_start`→PCM→`tts_done`/`done` uma vez só, tokens
+        reconstruindo a resposta, upload do áudio (append/commit/response.create) e leitura do
+        `realtime_model` da config, portão bloqueando (nenhum áudio/token vaza, só a recusa) e
+        liberando (mesma sequência), **a corrida real com áudio chegando ANTES da transcrição/veredito**
+        (buffer do portão), propagação de `aclose` fechando a sessão, e memória multi-turno
+        (re-injeção + crescimento do history). `test_device_config_realtime.py`: PUT válido persiste,
+        inválido → 422.
+      - `py_compile` nos módulos tocados → OK; `node --check app/static/app.js` → OK; import de
+        `app.main` + resolução dos dois motores → OK. Suíte completa → **127 passed** (106 + 21:
+        13 realtime, 5 config, 3 do resampler de entrada), zero regressão no discreto.
+      **Bugs reais:** nenhum. O ponto de projeto que exigiu cuidado foi tornar o framing do PCM
+      independente de quando o veredito chega (bufferizar em ordem e drenar só frames cheios no meio),
+      senão moderação lenta vs rápida produziriam contagens de frame diferentes.
+      **Fora de escopo (registrado no design, não feito no v1):** full-duplex/barge-in/AEC; uplink
+      streamado (firmware — já descartado no commit `7555370`); moderação de saída; sessão Realtime
+      por-conexão (memória nativa entre turnos). Smoke ao vivo (uvicorn + `ws_voice_test_client.py`
+      com um device em `voice_engine=realtime`) não rodado: opcional, exigiria chave OpenAI real.
 
 ---
 

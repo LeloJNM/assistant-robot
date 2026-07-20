@@ -74,9 +74,28 @@ PRICES_TTS = {
     },
 }
 
+# --- Realtime (checklist 2.6) ------------------------------------------------
+# O modo realtime NÃO se encaixa na contabilidade STT+LLM+TTS acima: fatura por
+# TOKEN DE ÁUDIO (entrada e saída), e os dois modelos têm preços BEM diferentes
+# — então precisa de tarifa POR MODELO, não uma taxa única. Tokens de texto
+# (entrada/saída) são muito mais baratos e informativos; ficam à parte no resumo.
+# Preços conferidos em developers.openai.com/api/docs/models/<modelo> em
+# 2026-07-20.
+PRICES_REALTIME = {
+    "gpt-realtime-2.1-mini": {
+        "audio_input": 10.00 / 1_000_000,   # $10.00 / 1M tokens de áudio (in)
+        "audio_output": 20.00 / 1_000_000,  # $20.00 / 1M tokens de áudio (out)
+    },
+    "gpt-realtime-2.1": {
+        "audio_input": 32.00 / 1_000_000,   # $32.00 / 1M tokens de áudio (in)
+        "audio_output": 64.00 / 1_000_000,  # $64.00 / 1M tokens de áudio (out)
+    },
+}
+
 _DEFAULT_STT = "gpt-4o-transcribe"
 _DEFAULT_LLM = "gpt-4o-mini"
 _DEFAULT_TTS = "gpt-4o-mini-tts"
+_DEFAULT_REALTIME = "gpt-realtime-2.1-mini"
 
 # 16 kHz mono 16-bit PCM = 32.000 bytes/segundo. Vale para a entrada (WAV do
 # ESP) e para a saída (PCM de stream_pcm16k) — o resample preserva a duração.
@@ -239,3 +258,75 @@ def log_cost_summary(
         print("=" * 50 + "\n")
     except Exception as exc:
         logger.error(f"Erro ao gerar resumo de custos: {exc}", exc_info=True)
+
+
+def calculate_realtime_cost(
+    realtime_model: str,
+    audio_input_tokens: int,
+    audio_output_tokens: int,
+) -> dict:
+    """Custo estimado de um turno realtime em USD e BRL, com tarifa por modelo.
+
+    A Realtime fatura por token de ÁUDIO; os dois modelos têm preços diferentes,
+    então a tarifa vem de `PRICES_REALTIME` pelo `realtime_model`. Modelo fora da
+    tabela cai no default com aviso alto (mesmo `_lookup` do discreto).
+    """
+    brl_rate = settings.brl_rate
+    prices = _lookup(PRICES_REALTIME, realtime_model, _DEFAULT_REALTIME, "Realtime")
+    audio_in_usd = audio_input_tokens * prices["audio_input"]
+    audio_out_usd = audio_output_tokens * prices["audio_output"]
+    total_usd = audio_in_usd + audio_out_usd
+    return {
+        "audio_input_tokens": audio_input_tokens,
+        "audio_output_tokens": audio_output_tokens,
+        "audio_input_usd": audio_in_usd,
+        "audio_output_usd": audio_out_usd,
+        "total_usd": total_usd,
+        "total_brl": total_usd * brl_rate,
+        "brl_rate": brl_rate,
+    }
+
+
+def log_realtime_cost_summary(
+    realtime_model: str,
+    audio_input_tokens: int,
+    audio_output_tokens: int,
+    text_input_tokens: int = 0,
+    text_output_tokens: int = 0,
+) -> None:
+    """Resumo de custo do turno realtime — próprio, sem forçar a conta do discreto.
+
+    Os tokens de texto entram só como informação (muito mais baratos e não
+    faturados aqui com tarifa dedicada); o custo é dominado pelos tokens de áudio.
+    """
+    try:
+        costs = calculate_realtime_cost(
+            realtime_model=realtime_model,
+            audio_input_tokens=audio_input_tokens,
+            audio_output_tokens=audio_output_tokens,
+        )
+        print("\n" + "=" * 50)
+        print("        RESUMO DE CUSTOS DA TRANSAÇÃO (REALTIME)")
+        print("=" * 50)
+        print(f"Realtime ({realtime_model}):")
+        print(
+            f"  - Áudio: {audio_input_tokens} tokens In / "
+            f"{audio_output_tokens} tokens Out"
+        )
+        if text_input_tokens or text_output_tokens:
+            print(
+                f"  - Texto: {text_input_tokens} tokens In / "
+                f"{text_output_tokens} tokens Out (não faturado neste resumo)"
+            )
+        print(
+            f"  - Custo áudio In: ${costs['audio_input_usd']:.6f} USD | "
+            f"Out: ${costs['audio_output_usd']:.6f} USD"
+        )
+        print("-" * 50)
+        print(
+            f"CUSTO TOTAL: ${costs['total_usd']:.6f} USD "
+            f"(~R$ {costs['total_brl']:.4f} BRL @ {costs['brl_rate']:.2f})"
+        )
+        print("=" * 50 + "\n")
+    except Exception as exc:
+        logger.error(f"Erro ao gerar resumo de custos realtime: {exc}", exc_info=True)

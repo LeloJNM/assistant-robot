@@ -108,8 +108,16 @@ async def voice_endpoint(websocket: WebSocket) -> None:
             )
 
             config = await app.state.store.get_config(device_id)
+            # Escolhe o motor de voz POR TURNO a partir da config do device
+            # (checklist 2.6): "discrete" ou "realtime". O RealtimeEngine lê
+            # config.realtime_model sozinho dentro do run_turn, então trocar de
+            # modelo é só editar a config — nenhum motor novo por modelo. O campo
+            # já foi validado no PUT; aqui um valor inesperado cairia no discreto.
+            engine = app.state.engines.get(
+                config.voice_engine, app.state.engines["discrete"]
+            )
             first_pcm = True
-            async for ev in app.state.engine.run_turn(
+            async for ev in engine.run_turn(
                 app.state.client,
                 device_id,
                 wav,

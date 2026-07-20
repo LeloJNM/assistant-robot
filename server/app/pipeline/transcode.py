@@ -50,6 +50,35 @@ def resample_pcm16(pcm_bytes: bytes) -> bytes:
     return y.tobytes()
 
 
+# Caminho INVERSO (entrada do RealtimeEngine, checklist 2.6): output_sample_rate
+# (16 kHz do WAV do ESP) → tts_sample_rate (24 kHz, único formato que a Realtime
+# API aceita). up=3, down=2 para 16k→24k. Batch (não streaming): a entrada é 1
+# WAV inteiro por turno, então não há bordas de chunk para costurar.
+_g_in = gcd(settings.tts_sample_rate, settings.output_sample_rate)
+_IN_UP = settings.tts_sample_rate // _g_in       # 3 para 16k→24k
+_IN_DOWN = settings.output_sample_rate // _g_in   # 2 para 16k→24k
+
+
+def resample_pcm16_to_24k(pcm_bytes: bytes) -> bytes:
+    """Reamostra PCM16 mono LE de output_sample_rate para tts_sample_rate.
+
+    Inverso de `resample_pcm16`: 16 kHz → 24 kHz. Usado pelo RealtimeEngine para
+    subir o áudio do usuário (a Realtime API exige PCM16 24 kHz).
+    """
+    if not pcm_bytes:
+        return b""
+    if _IN_UP == _IN_DOWN:  # mesmas taxas → passthrough
+        return pcm_bytes
+
+    x = np.frombuffer(pcm_bytes, dtype="<i2")
+    if x.size == 0:
+        return b""
+
+    y = resample_poly(x.astype(np.float32), _IN_UP, _IN_DOWN)
+    y = np.clip(np.rint(y), -32768, 32767).astype("<i2")
+    return y.tobytes()
+
+
 def _design_filter(up: int, down: int) -> np.ndarray:
     """Projeta o FIR anti-aliasing idêntico ao que resample_poly usa internamente.
 

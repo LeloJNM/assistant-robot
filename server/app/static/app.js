@@ -9,6 +9,12 @@ const THEME_KEY = "robot_theme"; // "light" | "dark" | ausente(=auto)
 const CUSTOM = "__custom__";
 // Vozes comuns do catálogo da OpenAI (o servidor aceita string livre; "Outra…" cobre novas).
 const COMMON_VOICES = ["marin", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"];
+// Modelos realtime, espelhando a allowlist REALTIME_MODELS do servidor (config.py) —
+// como COMMON_VOICES espelha as vozes. Valor inválido é rejeitado no PUT (422).
+const REALTIME_MODELS = [
+  { value: "gpt-realtime-2.1-mini", label: "Mini (rápido, mais barato)" },
+  { value: "gpt-realtime-2.1", label: "Completo" },
+];
 // Tetos espelhando o firmware (item 1.2) — defesa em profundidade de UX.
 const CAP = { voice: 32, moderation_level: 16, persona: 2000 };
 const VOL_SEGMENTS = 20;
@@ -290,6 +296,33 @@ function currentVoice() {
   return sel.value === CUSTOM ? $("voice-custom").value.trim() : sel.value;
 }
 
+// ── Modo de voz / modelo realtime ─────────────────────────────────────────────
+function buildRealtimeModelOptions() {
+  const sel = $("realtime-model");
+  sel.textContent = "";
+  for (const m of REALTIME_MODELS) {
+    const o = document.createElement("option");
+    o.value = m.value; o.textContent = m.label;
+    sel.appendChild(o);
+  }
+}
+
+// O campo "Modelo realtime" segue o mesmo padrão condicional do voice-custom:
+// só aparece quando o modo é Realtime (senão o modelo é ignorado pelo servidor).
+function updateVoiceEngineFields() {
+  $("realtime-model-field").hidden = $("voice-engine").value !== "realtime";
+}
+
+// Garante uma opção para um modelo fora do catálogo (não perde o dado carregado).
+function ensureRealtimeModelOption(model) {
+  const sel = $("realtime-model");
+  if (model && ![...sel.options].some((o) => o.value === model)) {
+    const o = document.createElement("option");
+    o.value = model; o.textContent = model;
+    sel.appendChild(o);
+  }
+}
+
 function updatePersonaCount() {
   const el = $("persona");
   $("persona-count").textContent = `${el.value.length} / ${CAP.persona}`;
@@ -314,6 +347,11 @@ async function openEditor(id) {
     // Moderação (se vier um valor fora do catálogo, adiciona pra não perder o dado)
     ensureModerationOption(cfg.moderation_level);
     $("moderation").value = cfg.moderation_level;
+    // Modo de voz + modelo realtime (condicional)
+    $("voice-engine").value = cfg.voice_engine || "discrete";
+    ensureRealtimeModelOption(cfg.realtime_model);
+    $("realtime-model").value = cfg.realtime_model || REALTIME_MODELS[0].value;
+    updateVoiceEngineFields();
     // Persona
     $("persona").value = cfg.persona || "";
     updatePersonaCount();
@@ -364,10 +402,18 @@ function buildDiff() {
   const voice = currentVoice();
   const moderation_level = $("moderation").value;
   const persona = $("persona").value;
+  const voice_engine = $("voice-engine").value;
+  const realtime_model = $("realtime-model").value;
   if (volume !== loadedConfig.volume) diff.volume = volume;
   if (voice !== loadedConfig.voice) diff.voice = voice;
   if (moderation_level !== loadedConfig.moderation_level) diff.moderation_level = moderation_level;
   if (persona !== loadedConfig.persona) diff.persona = persona;
+  if (voice_engine !== loadedConfig.voice_engine) diff.voice_engine = voice_engine;
+  // Só envia o modelo realtime quando o modo é Realtime — no discreto ele é
+  // ignorado pelo servidor, e mandá-lo à toa só suja o diff.
+  if (voice_engine === "realtime" && realtime_model !== loadedConfig.realtime_model) {
+    diff.realtime_model = realtime_model;
+  }
   return diff;
 }
 
@@ -391,6 +437,10 @@ async function onSave(e) {
     setVoiceFields(merged.voice);
     ensureModerationOption(merged.moderation_level);
     $("moderation").value = merged.moderation_level;
+    $("voice-engine").value = merged.voice_engine || "discrete";
+    ensureRealtimeModelOption(merged.realtime_model);
+    $("realtime-model").value = merged.realtime_model || REALTIME_MODELS[0].value;
+    updateVoiceEngineFields();
     $("persona").value = merged.persona || ""; updatePersonaCount();
     status.textContent = "Salvo"; status.className = "editor-status ok";
     toast("Configuração salva.");
@@ -417,9 +467,11 @@ function wire() {
     if ($("voice-select").value === CUSTOM) { custom.hidden = false; custom.focus(); }
     else { custom.hidden = true; }
   });
+  $("voice-engine").addEventListener("change", updateVoiceEngineFields);
   $("persona").addEventListener("input", updatePersonaCount);
   $("config-form").addEventListener("submit", onSave);
   buildVoiceOptions();
+  buildRealtimeModelOptions();
 }
 
 // ── Boot ─────────────────────────────────────────────────────────────────────

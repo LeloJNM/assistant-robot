@@ -9,6 +9,7 @@ acontece e o teste passa por acidente.
 from __future__ import annotations
 
 import asyncio
+import base64
 import time
 from dataclasses import dataclass, field
 
@@ -173,6 +174,203 @@ class FakeContext(ContextProvider):
     async def get_context(self, device_id: str, user_text: str) -> str:
         await asyncio.sleep(self._delay)
         return self._context
+
+
+# --- Dublês da Realtime API (checklist 2.6, RealtimeEngine) -------------------
+#
+# Mesma filosofia dos dublês acima: a LATÊNCIA de cada etapa é controlável, para
+# que a corrida da moderação (a moderação resolvendo DEPOIS de o áudio começar a
+# chegar) seja exercitável de verdade — sem isso o portão nunca é testado.
+
+
+def b64_pcm(pcm_bytes: bytes) -> str:
+    """Codifica PCM cru como a Realtime API entrega os deltas de áudio (base64)."""
+    return base64.b64encode(pcm_bytes).decode("ascii")
+
+
+class RTEvent:
+    """Evento de servidor da Realtime API: objeto com `.type`, campos e delay.
+
+    Espelha o formato que o SDK entrega no `async for event in conn` — um objeto
+    com `.type` discriminante e os campos do evento. `delay` roteiriza a latência
+    ANTES deste evento sair, para posicionar a corrida da moderação.
+    """
+
+    def __init__(self, type: str, delay: float = 0.0, **fields):
+        self.type = type
+        self._delay = delay
+        self.__dict__.update(fields)
+
+
+class _RTSessionResource:
+    def __init__(self, conn):
+        self._conn = conn
+
+    async def update(self, *, session, event_id=None):
+        self._conn.session_updates.append(session)
+
+
+class _RTResponseResource:
+    def __init__(self, conn):
+        self._conn = conn
+
+    async def create(self, *, response=None, event_id=None):
+        self._conn.response_created = True
+
+
+class _RTInputAudioBufferResource:
+    def __init__(self, conn):
+        self._conn = conn
+
+    async def append(self, *, audio, event_id=None):
+        self._conn.audio_appended.append(audio)
+
+    async def commit(self, *, event_id=None):
+        self._conn.committed = True
+
+
+class _RTConversationItemResource:
+    def __init__(self, conn):
+        self._conn = conn
+
+    async def create(self, *, item, event_id=None, previous_item_id=None):
+        self._conn.items_created.append(item)
+
+
+class _RTConversationResource:
+    def __init__(self, conn):
+        self.item = _RTConversationItemResource(conn)
+
+
+class FakeRealtimeConnection:
+    """Dublê da conexão WebSocket da Realtime API (`client.realtime.connect`).
+
+    É ao mesmo tempo o context manager (`async with ...`) e a conexão: expõe os
+    resources que o `RealtimeEngine` usa (`session`, `conversation`,
+    `input_audio_buffer`, `response`) e é async-iterável, emitindo o roteiro de
+    eventos. `closed` registra o fechamento — o teste de propagação de `aclose`
+    verifica que abandonar o gerador fecha a sessão.
+    """
+
+    def __init__(self, script, first_delay: float = 0.0):
+        self._script = script
+        self._first_delay = first_delay
+        self.closed = False
+        self.model: str | None = None
+        # Instrumentação para as asserções do teste.
+        self.session_updates: list = []
+        self.items_created: list = []
+        self.audio_appended: list = []
+        self.committed = False
+        self.response_created = False
+        self.session = _RTSessionResource(self)
+        self.response = _RTResponseResource(self)
+        self.input_audio_buffer = _RTInputAudioBufferResource(self)
+        self.conversation = _RTConversationResource(self)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        self.closed = True
+        return False
+
+    async def close(self, *, code: int = 1000, reason: str = ""):
+        self.closed = True
+
+    async def __aiter__(self):
+        # Async generator method: `async for event in conn` funciona igual ao SDK
+        # real (resources/realtime/realtime.py:303, também um `async def __aiter__`).
+        await asyncio.sleep(self._first_delay)
+        for ev in self._script:
+            if ev._delay:
+                await asyncio.sleep(ev._delay)
+            yield ev
+
+
+@dataclass
+class FakeRealtimeClient:
+    """Dublê do AsyncOpenAI para o RealtimeEngine.
+
+    `client.realtime.connect(model=...)` devolve a `FakeRealtimeConnection`
+    roteirizada; `client.audio.speech` reusa o `FakeSpeech` do discreto porque a
+    recusa da moderação passa pelo TTS batch (`stream_pcm16k`), igual ao discreto.
+    """
+
+    script: list = field(default_factory=list)
+    first_delay: float = 0.0
+    tts_pcm_bytes: int = 14_400
+    tts_delay: float = 0.0
+
+    def __post_init__(self):
+        self.audio = _Obj(speech=FakeSpeech(self.tts_pcm_bytes, self.tts_delay))
+        self._conn = FakeRealtimeConnection(self.script, self.first_delay)
+        self.realtime = _Obj(connect=self._connect)
+
+    def _connect(self, *, model, **kwargs):
+        self._conn.model = model
+        return self._conn
+
+    @property
+    def conn(self) -> FakeRealtimeConnection:
+        return self._conn
+
+    @property
+    def spoken(self) -> list[str]:
+        return self.audio.speech.calls
+
+
+def rt_script(
+    *,
+    transcript: str = "oi robo, tudo bem?",
+    reply: tuple[str, ...] = ("Olá", "! ", "Tudo", " bem", "."),
+    audio_chunks: int = 2,
+    pcm_bytes_per_chunk: int = 14_400,
+    event_delay: float = 0.0,
+    with_done: bool = True,
+) -> list[RTEvent]:
+    """Monta o roteiro de um turno realtime: transcrição de entrada → deltas de
+    texto → deltas de áudio → response.done (com usage para o resumo de custo).
+
+    `event_delay` atrasa cada evento uniformemente; útil para dar tempo de a
+    moderação lenta ainda não ter resolvido quando o áudio começa a chegar.
+    """
+    evs: list[RTEvent] = [
+        RTEvent(
+            "conversation.item.input_audio_transcription.completed",
+            transcript=transcript,
+            delay=event_delay,
+        )
+    ]
+    for d in reply:
+        evs.append(
+            RTEvent("response.output_audio_transcript.delta", delta=d, delay=event_delay)
+        )
+    pcm24k = b"\x00" * pcm_bytes_per_chunk
+    for _ in range(audio_chunks):
+        evs.append(
+            RTEvent(
+                "response.output_audio.delta",
+                delta=b64_pcm(pcm24k),
+                delay=event_delay,
+            )
+        )
+    if with_done:
+        evs.append(
+            RTEvent(
+                "response.done",
+                delay=event_delay,
+                response=_Obj(
+                    usage=_Obj(
+                        input_tokens=120,
+                        output_tokens=240,
+                        input_token_details=_Obj(audio_tokens=90, text_tokens=30),
+                        output_token_details=_Obj(audio_tokens=210, text_tokens=30),
+                    )
+                ),
+            )
+        )
+    return evs
 
 
 async def collect(gen) -> list[dict]:

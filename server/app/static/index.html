@@ -100,6 +100,23 @@
           <p id="voice-error" class="form-error" role="alert" hidden></p>
         </div>
 
+        <!-- Modo de voz -->
+        <div class="field">
+          <label class="field-label" for="voice-engine">Modo de voz</label>
+          <select id="voice-engine" class="input">
+            <option value="discrete">Discreto (STT → LLM → TTS)</option>
+            <option value="realtime">Realtime (áudio ↔ áudio)</option>
+          </select>
+          <p class="field-hint">Realtime usa o modelo áudio↔áudio da OpenAI (menor latência, fala mais natural).</p>
+        </div>
+
+        <!-- Modelo realtime (aparece só no modo Realtime) -->
+        <div class="field" id="realtime-model-field" hidden>
+          <label class="field-label" for="realtime-model">Modelo realtime</label>
+          <select id="realtime-model" class="input"></select>
+          <p class="field-hint">Modelo usado quando o modo é Realtime.</p>
+        </div>
+
         <!-- Moderação -->
         <div class="field">
           <label class="field-label" for="moderation">Moderação</label>

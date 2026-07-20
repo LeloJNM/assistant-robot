@@ -22,6 +22,16 @@ DEFAULT_PERSONA = (
 )
 
 
+# Allowlist dos modelos aceitos no motor de voz "realtime" (checklist 2.6 —
+# RealtimeEngine). É a ÚNICA fonte da verdade: valida o PUT de config
+# (models.py) E alimenta a lista que a PWA oferece. Ambos os modelos são
+# áudio↔áudio, via WebSocket em v1/realtime, janela 128k (confirmados na doc da
+# OpenAI em 2026-07-20). Adicionar um modelo novo é só um item aqui.
+#   gpt-realtime-2.1-mini — "distilled", mais rápido/barato (default de fábrica).
+#   gpt-realtime-2.1      — completo, com esforço de raciocínio configurável.
+REALTIME_MODELS = ("gpt-realtime-2.1-mini", "gpt-realtime-2.1")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore")
 
@@ -48,6 +58,13 @@ class Settings(BaseSettings):
     # da OpenAI) ainda não existe; um nome desconhecido derruba o boot em vez de
     # cair em default silencioso (ver get_engine em pipeline/engine.py).
     voice_engine: str = "discrete"
+
+    # Modelo default do motor "realtime" (checklist 2.6). É o default de fábrica
+    # para device novo (DeviceConfig.realtime_model); o app pode sobrescrever por
+    # device dentro da allowlist REALTIME_MODELS acima. Só tem efeito quando
+    # voice_engine == "realtime" (ignorado no discreto). Espelha stt_model/
+    # llm_model/tts_model em estilo e no .env.example.
+    realtime_model: str = "gpt-realtime-2.1-mini"
 
     # Áudio
     tts_sample_rate: int = 24000

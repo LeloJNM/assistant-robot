@@ -1,9 +1,30 @@
 """Schemas Pydantic — contratos de API compartilhados com o firmware v5."""
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from .config import settings
+from .config import REALTIME_MODELS, settings
+
+# Motores de voz válidos (checklist 2.6). O device escolhe um; um valor fora
+# disso no PUT devolve 422, no mesmo espírito do get_engine que derruba a subida
+# em vez de cair em default silencioso.
+VOICE_ENGINES = ("discrete", "realtime")
+
+
+def _validate_voice_engine(value: str) -> str:
+    if value not in VOICE_ENGINES:
+        raise ValueError(
+            f"voice_engine inválido: {value!r} (esperado um de {VOICE_ENGINES})"
+        )
+    return value
+
+
+def _validate_realtime_model(value: str) -> str:
+    if value not in REALTIME_MODELS:
+        raise ValueError(
+            f"realtime_model inválido: {value!r} (esperado um de {REALTIME_MODELS})"
+        )
+    return value
 
 
 class VadConfig(BaseModel):
@@ -22,6 +43,14 @@ class DeviceConfig(BaseModel):
     persona: str = Field(default_factory=lambda: settings.default_persona)
     moderation_level: str = Field(default_factory=lambda: settings.default_moderation_level)
     vad: VadConfig = Field(default_factory=VadConfig)
+    # Motor de voz por device (checklist 2.6). O campo global settings.voice_engine
+    # vira o DEFAULT de fábrica; o device sobrescreve. `realtime_model` só tem
+    # efeito quando voice_engine == "realtime" (ignorado no discreto).
+    voice_engine: str = Field(default_factory=lambda: settings.voice_engine)
+    realtime_model: str = Field(default_factory=lambda: settings.realtime_model)
+
+    _check_voice_engine = field_validator("voice_engine")(_validate_voice_engine)
+    _check_realtime_model = field_validator("realtime_model")(_validate_realtime_model)
 
 
 class DeviceConfigUpdate(BaseModel):
@@ -31,6 +60,18 @@ class DeviceConfigUpdate(BaseModel):
     persona: str | None = None
     moderation_level: str | None = None
     vad: VadConfig | None = None
+    voice_engine: str | None = None
+    realtime_model: str | None = None
+
+    @field_validator("voice_engine")
+    @classmethod
+    def _check_voice_engine(cls, value: str | None) -> str | None:
+        return None if value is None else _validate_voice_engine(value)
+
+    @field_validator("realtime_model")
+    @classmethod
+    def _check_realtime_model(cls, value: str | None) -> str | None:
+        return None if value is None else _validate_realtime_model(value)
 
 
 class DeviceAuthRequest(BaseModel):

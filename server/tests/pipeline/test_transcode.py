@@ -12,7 +12,11 @@ A validação é:
 import numpy as np
 import pytest
 
-from app.pipeline.transcode import StreamingResampler, resample_pcm16
+from app.pipeline.transcode import (
+    StreamingResampler,
+    resample_pcm16,
+    resample_pcm16_to_24k,
+)
 
 
 def _make_pcm16_bytes(samples: np.ndarray) -> bytes:
@@ -214,3 +218,57 @@ class TestStreamingResampler:
 
         assert abs(output_samples - expected) < 10
         assert resample_pcm16(b"") == b""
+
+
+def _sine_pcm16k(duration_s: float = 1.0, freq_hz: float = 440.0) -> bytes:
+    """Gera um seno PCM16 mono 16 kHz — o formato do WAV que o ESP sobe."""
+    n = int(16000 * duration_s)
+    t = np.arange(n, dtype=np.float32) / 16000
+    signal = 20000 * np.sin(2 * np.pi * freq_hz * t)
+    return _make_pcm16_bytes(signal)
+
+
+class TestResampleInput16kTo24k:
+    """A entrada do RealtimeEngine (checklist 2.6): PCM16 16 kHz → 24 kHz.
+
+    A Realtime API só aceita PCM16 24 kHz (confirmado na doc/SDK), mas o device
+    grava a 16 kHz. É o caminho INVERSO do `resample_pcm16` (24k→16k do TTS),
+    mesmo estilo e sem dependência nova.
+    """
+
+    def test_output_ratio_correct(self):
+        """16kHz→24kHz deve produzir ~3/2 das amostras de entrada."""
+        pcm16k = _sine_pcm16k(1.0, 440)
+        input_samples = len(pcm16k) // 2  # 16000
+
+        result = resample_pcm16_to_24k(pcm16k)
+        output_samples = len(result) // 2
+
+        expected = int(input_samples * 3 / 2)  # 24000
+        assert abs(output_samples - expected) < 100, (
+            f"output={output_samples}, expected≈{expected}"
+        )
+
+    def test_preserves_tone(self):
+        """Reamostrar 16k→24k não pode destruir o sinal — mesma frequência.
+
+        Compara o espectro dominante: um seno de 440 Hz continua sendo 440 Hz
+        depois da reamostragem (só muda a taxa, não o conteúdo).
+        """
+        freq = 440.0
+        pcm16k = _sine_pcm16k(0.5, freq)
+        out = resample_pcm16_to_24k(pcm16k)
+
+        arr = np.frombuffer(out, dtype="<i2").astype(np.float64)
+        assert arr.size > 200, "saída vazia ou curta demais"
+
+        # Bin de FFT dominante deve cair no de 440 Hz @ 24 kHz.
+        spectrum = np.abs(np.fft.rfft(arr))
+        peak_bin = int(spectrum[1:].argmax()) + 1  # ignora DC
+        peak_freq = peak_bin * 24000 / arr.size
+        assert abs(peak_freq - freq) < 30, (
+            f"pico em {peak_freq:.0f} Hz, esperado ~{freq:.0f} Hz"
+        )
+
+    def test_empty_input(self):
+        assert resample_pcm16_to_24k(b"") == b""

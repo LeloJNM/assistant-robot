@@ -11,6 +11,7 @@ from .config import settings
 from .context.provider import NoOpContextProvider
 from .devices.store import SqliteDeviceStore
 from .devices.telemetry import TelemetryStore
+from .models import VOICE_ENGINES
 from .moderation.policy import OpenAIModerationPolicy
 from .pipeline.engine import get_engine
 from .router import router
@@ -31,12 +32,16 @@ async def lifespan(app: FastAPI):
     app.state.telemetry = TelemetryStore()
     app.state.context_provider = NoOpContextProvider()
     app.state.moderation = OpenAIModerationPolicy(app.state.client)
-    # Motor de voz atrás do seam VoiceEngine (checklist 2.6): resolvido na subida
-    # a partir de settings.voice_engine. Nome inválido levanta aqui e derruba o
-    # boot — nunca cai em default silencioso.
-    app.state.engine = get_engine(settings.voice_engine)
+    # Motores de voz atrás do seam VoiceEngine (checklist 2.6). Desde que a
+    # escolha passou a ser POR DEVICE (config.voice_engine), o servidor monta
+    # TODOS os motores conhecidos no boot (registro nome→instância) e o handler do
+    # WS escolhe por turno. `get_engine` levanta na subida se algum nome for
+    # inválido — nunca cai em default silencioso. Os motores são stateless entre
+    # turnos, então compartilhar uma instância por nome é seguro.
+    app.state.engines = {name: get_engine(name) for name in VOICE_ENGINES}
     print(f"[BOOT] Servidor pronto (STT={settings.stt_model}, LLM={settings.llm_model}, "
-          f"TTS={settings.tts_model}, out={settings.output_sample_rate} Hz)")
+          f"TTS={settings.tts_model}, realtime={settings.realtime_model}, "
+          f"out={settings.output_sample_rate} Hz)")
     try:
         yield
     finally:

@@ -23,6 +23,7 @@ from ..context.provider import ContextProvider
 from ..models import DeviceConfig
 from ..moderation.policy import ModerationPolicy
 from .orchestrator import run_pipeline
+from .realtime import RealtimeEngine
 
 
 @runtime_checkable
@@ -92,15 +93,17 @@ class DiscretePipelineEngine:
 
 
 def get_engine(name: str) -> VoiceEngine:
-    """Resolve o motor de voz pelo nome (campo `voice_engine` do Settings).
+    """Resolve o motor de voz pelo nome (campo `voice_engine` do Settings/device).
 
-    `"discrete"` → `DiscretePipelineEngine`. Nome desconhecido levanta erro na
-    subida (não cai em default silencioso): um typo no `.env` tem que derrubar o
-    boot, não trocar o comportamento de voz por baixo dos panos.
+    `"discrete"` → `DiscretePipelineEngine`; `"realtime"` → `RealtimeEngine`.
+    Nome desconhecido levanta erro na subida (não cai em default silencioso): um
+    typo tem que derrubar o boot, não trocar o comportamento de voz por baixo dos
+    panos.
     """
     if name == "discrete":
         return DiscretePipelineEngine()
+    if name == "realtime":
+        return RealtimeEngine()
     raise ValueError(
-        f"voice_engine desconhecido: {name!r} (esperado 'discrete'; "
-        "'realtime' ainda não implementado — ver checklist 2.6)"
+        f"voice_engine desconhecido: {name!r} (esperado 'discrete' ou 'realtime')"
     )
