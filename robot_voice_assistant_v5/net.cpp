@@ -3,6 +3,7 @@
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <WebSocketsClient.h>
+#include <lwip/dns.h>   // dns_setserver: força resolver IPv4 (rede entrega DNS só-IPv6)
 
 #include "net.h"
 #include "pins.h"
@@ -104,6 +105,20 @@ bool connectWiFi() {
 
   if (WiFi.status() == WL_CONNECTED) {
     Serial.printf("[WIFI] Connected! IP: %s\n", WiFi.localIP().toString().c_str());
+
+    // Algumas redes entregam via DHCP apenas DNS IPv6 (WiFi.dnsIP() -> IPv6), que
+    // o resolver do ESP32 não consegue consultar: hostByName dá timeout e retorna
+    // 0.0.0.0. Enquanto o robô só falava com IP de LAN isso não aparecia; ao
+    // resolver um nome (ngrok/nuvem) trava. Forçamos resolvedores IPv4, mantendo o
+    // DHCP: o gateway (forwarder do roteador, adapta a qualquer rede) e 8.8.8.8.
+    IPAddress gw = WiFi.gatewayIP();
+    ip_addr_t d0, d1;
+    IP_ADDR4(&d0, gw[0], gw[1], gw[2], gw[3]);
+    IP_ADDR4(&d1, 8, 8, 8, 8);
+    dns_setserver(0, &d0);
+    dns_setserver(1, &d1);
+    Serial.printf("[WIFI] DNS IPv4 forcado: %s / 8.8.8.8\n", gw.toString().c_str());
+
     return true;
   }
 
