@@ -109,6 +109,31 @@ desempate cego e vira confirmação com valor previsto (GPIO8 na faixa 3,0–4,2
 GPIO1 lixo). Se GPIO8 sair da faixa, o demo não vale para nossa revisão de placa
 e o item volta para discussão.
 
+### RESOLUÇÃO EMPÍRICA (2026-07-19, placa no COM3) — o demo NÃO vale para esta placa
+
+Exatamente o cenário previsto acima. GPIO8 **saiu da faixa**: leu ~3126 mV → 9,4 V
+(rejeitado pelo servidor). GPIO1 leu ~3154 mV constante → mesma coisa. Como o serial
+USB-CDC nativo estava mudo (o cabo entrega USB-Serial/JTAG, mas `CDCOnBoot=cdc` joga o
+`Serial` no USB-OTG/HWCDC), a medição foi feita **pelo canal WS**: uma build de
+diagnóstico enviou os brutos de todo o ADC1 livre na telemetria.
+
+- Célula medida no multímetro: **4,11 V**. Divisor 1/3 daria **~1370 mV** no ADC.
+- Varredura GPIO 1,2,5,6,7,8,9, **com e sem USB** (idêntico nos dois): GPIO 1/2/5/6/8
+  saturam em ~3154 mV (rail); GPIO7 e GPIO9 **flutuam derivando** (7: 2976→2408→2645;
+  9: 2354→2102→2218). **Nenhum** lê ~1370 mV.
+- O usuário forneceu o esquemático (`REFBAT1/2.png`, `Captura*.png` na raiz): o caminho
+  de sense tem **três jumpers 0R marcados NC** — `R1` (alimentação do divisor), `R53`
+  (GPIO1↔CAM_HREF) e `R78` (BAT_ADC↔GPIO6). O divisor **não chega a nenhum GPIO**.
+- A própria doc do fabricante se contradiz sobre o pino: `refbat2` rotula "GPIO1
+  (BAT_ADC)"; o bloco de config roteia BAT_ADC→**GPIO6** (via R78); o demo usa **GPIO8**.
+
+**Conclusão:** o circuito de sense da bateria está **DNP (não populado)** nesta revisão
+de placa. A divergência 🔁 #1 não é GPIO1 vs GPIO8 — é "nenhum, porque não há sinal". O
+software do monitor está correto e provado ponta-a-ponta; a leitura lixo (~9,5 V, alta) é
+rejeitada pelo guard `ge/le` do servidor (app mostra "—") e não aciona `batteryIsLow()`.
+`BAT_ADC_PIN` fica em GPIO1 (rótulo BAT_ADC do esquemático); se alguém popular o sense,
+**re-verificar por medição** — a doc erra aqui.
+
 ## Design
 
 ### 1. Sonda de medição (descartável)

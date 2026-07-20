@@ -919,8 +919,84 @@
       final** (`server/data/devices.db`): rodei só contra um destino isolado, para não criar
       estado real sem o usuário pedir — o comando está documentado no `.env.example` e no
       cabeçalho do script.
-- [ ] 2.4 App nativo + BLE provisioning; barge-in; monitor de bateria (🔁 resolver GPIO do
-      BAT_ADC quando o datasheet voltar).
+- [x] 2.4 Monitor de bateria. **Escopo renegociado com o usuário ANTES de qualquer código**
+      (brainstorming). Os outros dois sub-itens do texto original foram derrubados/movidos, não
+      implementados por estarem numa lista:
+      • **App nativo + BLE: DERRUBADO.** prd.md §6.1/§15 já dizem "sem app nativo, sem BLE"; o
+        provisioning por SoftAP+portal (1.1) e a PWA (1.6) fecham a ponta-a-ponta na placa real
+        desde 1.7. App nativo/BLE não resolve nada que portal+PWA não resolvam hoje.
+      • **Barge-in: MOVIDO para 2.6.** O bloqueio real não é só o "I2S half-duplex" do prd.md:170:
+        é o gate de estado (`currentState != STATE_LISTENING` em taskMicrophone) MAIS a ausência de
+        AEC (ES7210 a 30 dB no mesmo gabinete do alto-falante → barge-in por energia de mic se
+        auto-dispararia). Barge-in de verdade depende do streaming full-duplex = 2.6 (VoiceEngine +
+        Realtime). Fica lá.
+      Sobrou "2.4 = monitor de bateria", decidido com o usuário.
+      **O QUE FOI CONSTRUÍDO (software, tudo provado):** telemetria device→servidor como envelope
+      genérico `{"type":"telemetry","battery_volts":<float>}` (1ª mensagem nesse sentido no
+      projeto; 2.6 acrescenta campo, não inventa mensagem). Servidor: `TelemetryStore` in-memory
+      (efêmero em `app.state`, NÃO no SQLite — separação durável/efêmero e evita a 1ª migração do
+      projeto), `parse_battery_message` com guard de faixa, campo `battery` no `GET /devices`,
+      indicador na PWA (texto em card-meta, "—" sem leitura). Firmware: módulo `battery.*` isolado
+      (mediana-de-5 + EMA semeado com a 1ª mediana, sem amostrar durante TTS por causa do sag do
+      PA), LED 1-de-5 vermelho para baixa, telemetria a cada 60 s só em IDLE. Decisões tomadas COM
+      o usuário: só medição, sem corte automático (o pack tem PCM próprio); indicador na PWA + LED
+      + WS/REST; 10 s / mediana+EMA; in-memory; LED 1-de-5 vermelho.
+      **O ACHADO QUE DOMINOU O ITEM — o sense de bateria está DNP nesta placa (MEDIDO, não suposto).**
+      A divergência 🔁 #1 do prd.md (GPIO1 do datasheet vs GPIO8 do MIGRATION_PLAN) era falsa
+      dicotomia: **não é nem um nem outro**. Sequência empírica na placa real (COM3), toda pela
+      telemetria WS (o serial USB-CDC estava mudo — bug 3):
+      - Célula a **4,11 V** (multímetro). Um divisor 1/3 conectado daria **~1370 mV** no ADC.
+      - GPIO8 (valor do demo do fabricante) lia ~3126 mV → `battery_volts` 9,4 V → servidor rejeita.
+      - GPIO1 (valor do datasheet/refbat2) lia ~3154 mV constante → mesma coisa.
+      - Varredura de TODO o ADC1 livre (GPIO 1,2,5,6,7,8,9), com e sem USB: 1/2/5/6/8 saturam em
+        ~3154 mV (rail); 7 e 9 **flutuam derivando** (7: 2976→2408→2645; 9: 2354→2102→2218) —
+        assinatura de pino desconectado, não de divisor (que seria estável em ~1370 mV).
+      - Esquemático que o usuário forneceu (REFBAT1/2, Captura*.png na raiz) fecha: **R1, R53 e R78
+        = NC** (os três jumpers do caminho de sense). BAT_ADC nem chega a um GPIO. E a doc do
+        fabricante se **contradiz** sobre o pino: refbat2 diz "GPIO1 (BAT_ADC)", o bloco de config
+        diz BAT_ADC→GPIO6 (via R78), o demo usa GPIO8. Registrado em pins.h e no spec.
+      Conclusão: **software do monitor 100% correto e provado ponta-a-ponta; falta um componente na
+      placa.** Degradação benigna e correta: leitura lixo (~9,5 V, ALTA) → guard `ge/le` do servidor
+      rejeita → app mostra "—"; e como o lixo é alto, `batteryIsLow()` é sempre false → LED de baixa
+      nunca acende por engano.
+      **BUGS/DEAD-ENDS REAIS (com causa raiz):**
+      (1) **Pino do BAT_ADC assumido do demo (GPIO8) estava errado para esta placa.** Causa raiz:
+      confiar em fonte secundária (demo LVGL) em vez de medir. O demo tem I2S/I2C idênticos aos
+      nossos, o que deu falsa confiança — mas o sense diverge. Só a medição pegou.
+      (2) **`parse_battery_message` rejeitava a telemetria em silêncio — e estava CERTO.** `battery`
+      ficava `null` sem erro. O guard `0 ≤ volts ≤ 6` (ge/le em `BatteryTelemetry`, de propósito) é
+      exatamente o que impediu 9,4 V de vazar pro app. Não é bug do guard; é o guard trabalhando.
+      Visibilidade obtida com print temporário no WS + uvicorn `-u` (stdout em pipe bufferizado
+      escondia até o `[WS] conectado`).
+      (3) **Serial USB-CDC nativo mudo → medição migrada para o canal WS.** `CDCOnBoot=cdc` joga o
+      `Serial` no USB-OTG (HWCDC), mas o esptool reporta `USB mode: USB-Serial/JTAG` — o cabo/porta
+      não entrega o HWCDC aqui, então nenhum `[BAT]`/`[MEM]` aparecia mesmo com a placa rodando
+      (verde, WS-conectada). Contornado lendo os pinos crus PELA telemetria WS. Afeta qualquer debug
+      de firmware desta placa.
+      **Achados de ambiente (não são bug do código):**
+      - **NVS com URL de servidor antiga → loop de auth.** Após reflashar, a placa (Wi-Fi OK,
+        amarelo no stage 4) batia num IP velho e reiniciava a cada ~8 s. O gatilho de portal por
+        botão está morto durante o boot travado, então precisou **apagar o NVS** (`esptool
+        erase-region 0x9000 0x5000`, offset confirmado no huge_app.csv) para cair no SoftAP e
+        reprovisionar apontando para 192.168.0.8:8000.
+      - **Windows Firewall bloqueava a 8000 (perfil Public na Ethernet).** A placa não alcançava o
+        uvicorn até uma regra inbound. Regra de teste a remover: `claude-test-uvicorn-8000`.
+      **Comandos rodados e resultado observado:**
+      - `arduino-cli compile ... CDCOnBoot=cdc` (firmware limpo, pós-revert) → exit 0, 1576159 bytes (50%).
+      - `arduino-cli upload -p COM3` (após BOOT+RESET manual — o auto-reset por RTS não entra em
+        download com o USB-OTG tomado pelo firmware) → `Hash of data verified`.
+      - `cd server && pytest` → **103 passed** (após reverter o print de debug do `voice.py`).
+      - Servidor `-u` + `DEVICE_STORE_PATH` isolado no scratchpad; placa na LAN (192.168.0.9 →
+        192.168.0.8:8000, conexão TCP `Established` confirmada por `Get-NetTCPConnection`): telemetria
+        chegou, os brutos dos 7 pinos do ADC1 todos ≠ 1370 mV. Multímetro na célula: **4,11 V**.
+      **Fora de escopo, registrado e não feito:** app nativo + BLE (derrubado); barge-in (→ 2.6).
+      **Mod de hardware NÃO feito** — popular R1/R78 (ou R53) para ligar o divisor a GPIO6/GPIO1 é
+      solda SMD fina, fora de uma sessão de software e não pedido. Nenhum guard novo de firmware
+      contra o lixo (ex.: não enviar telemetria se a leitura for implausível): o servidor já rejeita
+      e o app mostra "—", então a degradação já está correta; seria feature nova, não pedida. A placa
+      ficou com o **firmware de scan** de diagnóstico (inofensivo: manda campos extras que o servidor
+      ignora e a leitura alta não acende LED); o firmware limpo está compilado e pronto — regravá-lo
+      é opcional e custa outro ritual de download.
 - [ ] 2.5 Contas de usuário (multi-tenant) substituindo senha admin única.
 - [ ] 2.6 Abstração `VoiceEngine` — seam para trocar o pipeline discreto pelo modo realtime da
       OpenAI sem reescrever o servidor.

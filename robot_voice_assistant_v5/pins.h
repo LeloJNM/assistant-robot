@@ -56,6 +56,36 @@
 #define PROVISIONING_LONG_PRESS_MS  10000
 #define WAKEUP_MASK  ((1ULL << GPIO_NUM_0) | (1ULL << GPIO_NUM_4))
 
+/* --- Monitor de bateria (checklist 2.4) — SENSE NÃO POPULADO NESTA PLACA ---
+ * MEDIDO na placa real (2026-07-19, COM3): o circuito de sense da bateria está
+ * DNP (não montado). Célula a 4,11 V (multímetro); um divisor 1/3 daria ~1370 mV
+ * no ADC. Varredura de todo o ADC1 livre (GPIO 1,2,5,6,7,8,9), com e sem USB:
+ * todos saturam em ~3154 mV (rail) ou flutuam derivando (GPIO7 ~2,5V, GPIO9 ~2,1V).
+ * Nenhum lê o divisor. Esquemático confirma: R1, R53 e R78 = NC (os três jumpers
+ * do caminho de sense). Ver docs/superpowers/specs/2026-07-19-monitor-bateria-design.md.
+ *
+ * Sobre o pino "certo" (irrelevante enquanto DNP, mas para um mod futuro): a doc do
+ * fabricante se contradiz — refbat2 rotula "GPIO1 (BAT_ADC)"; o bloco de config
+ * (Captura 220055) roteia BAT_ADC→GPIO6 via R78; o demo (BAT_Driver.h) usa GPIO8.
+ * Fica GPIO1 (= ADC1_CH0, rótulo BAT_ADC do esquemático). Se popularem o sense,
+ * RE-VERIFICAR por medição — não confiar na doc, que erra aqui.
+ *
+ * Degradação com o sense DNP: batteryVolts() lê ~9,5 V (lixo alto); o servidor
+ * rejeita pelo guard ge/le (BatteryTelemetry) → app mostra "—"; e como o lixo é
+ * ALTO (>3,5 V), batteryIsLow() é sempre false → LED de baixa nunca acende sozinho.
+ * O divisor 1/3 e o offset abaixo valem para quando/se o sense for populado.
+ */
+#define BAT_ADC_PIN         1    // ADC1_CH0 — rótulo BAT_ADC do esquemático (sense DNP nesta placa)
+#define BAT_DIVIDER_RATIO   3.0f
+#define BAT_CAL_OFFSET      0.990476f   // calibração do fabricante
+#define BAT_SAMPLE_MS       10000       // amostragem local
+#define BAT_REPORT_MS       60000       // telemetria para o servidor
+#define BAT_MEDIAN_SAMPLES  5
+#define BAT_EMA_ALPHA       0.2f
+#define BAT_LOW_VOLTS       3.5f        // espelha BATTERY_LOW_VOLTS do servidor
+#define BAT_LOG_DELTA       0.05f       // só loga se mudou mais que isto
+#define BAT_LOW_LED_INDEX   4           // qual dos 5 LEDs sinaliza bateria baixa
+
 /* --- Volume --- */
 #define VOLUME_DEFAULT     70   // bate com `default_volume` de server/app/config.py
 #define VOLUME_STEP        10

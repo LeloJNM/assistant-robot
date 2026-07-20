@@ -7,6 +7,8 @@ usando o mesmo `verify_token`/claim de scope já suportado por `auth.py`.
 """
 from __future__ import annotations
 
+import time
+
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -98,7 +100,22 @@ async def admin_login(req: AdminLoginRequest) -> TokenResponse:
 async def list_devices(
     request: Request, _admin: str = Depends(require_admin)
 ) -> list[DeviceSummary]:
-    return await request.app.state.store.list_devices()
+    """Config (durável, do store) + bateria (efêmera, da memória) num só payload.
+
+    O enriquecimento é feito AQUI, e não no store, de propósito: o DeviceStore não
+    sabe o que é telemetria e não deve saber — ele persiste, e telemetria não é
+    persistida. Um `now` só para a lista inteira mantém a janela de obsolescência
+    coerente entre os devices do mesmo response.
+    """
+    summaries = await request.app.state.store.list_devices()
+    telemetry = request.app.state.telemetry
+    now = time.monotonic()
+    return [
+        summary.model_copy(
+            update={"battery": telemetry.get_battery(summary.device_id, now=now)}
+        )
+        for summary in summaries
+    ]
 
 
 @router.post("/auth/device", response_model=TokenResponse)

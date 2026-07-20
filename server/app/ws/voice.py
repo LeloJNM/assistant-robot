@@ -1,6 +1,7 @@
 """WebSocket /esp32/voice — transporte único ESP↔servidor.
 
-Sobe: uma mensagem BINARY = WAV completo (16 kHz mono 16-bit).
+Sobe: uma mensagem BINARY = WAV completo (16 kHz mono 16-bit)
+      + TEXT `{"type":"telemetry","battery_volts":<float>}` (checklist 2.4).
 Desce: eventos TEXT (status/transcription/token/tts_start/tts_done/done/error/config)
        + BINARY PCM16 16 kHz por frase.
 
@@ -18,6 +19,7 @@ import jwt
 from fastapi import WebSocket, WebSocketDisconnect
 
 from ..auth import verify_token
+from ..devices.telemetry import parse_battery_message
 from ..models import DeviceConfig
 from ..pipeline.orchestrator import run_pipeline
 
@@ -84,7 +86,16 @@ async def voice_endpoint(websocket: WebSocket) -> None:
 
             wav = msg.get("bytes")
             if wav is None:
-                # Frames de texto do device não são esperados no protocolo atual.
+                # Frames de texto do device: hoje só telemetria (checklist 2.4).
+                # Envelope genérico de propósito — o 2.6 acrescenta campo em vez
+                # de inventar uma mensagem nova. Qualquer coisa que não seja uma
+                # telemetria válida é ignorada em silêncio: lixo vindo do device
+                # não pode derrubar a conexão de voz.
+                volts = parse_battery_message(msg.get("text") or "")
+                if volts is not None:
+                    app.state.telemetry.record_battery(
+                        device_id, volts, now=time.monotonic()
+                    )
                 continue
 
             # Marco zero do lado do servidor: o WAV inteiro já chegou. Tudo que

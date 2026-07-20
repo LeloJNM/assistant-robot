@@ -10,6 +10,7 @@ from openai import AsyncOpenAI
 from .config import settings
 from .context.provider import NoOpContextProvider
 from .devices.store import SqliteDeviceStore
+from .devices.telemetry import TelemetryStore
 from .moderation.policy import OpenAIModerationPolicy
 from .router import router
 from .ws.voice import voice_endpoint
@@ -24,6 +25,9 @@ async def lifespan(app: FastAPI):
     # só falha de verdade quando uma chamada à API for feita.
     app.state.client = AsyncOpenAI(api_key=settings.openai_api_key or "sk-not-set-see-env-example")
     app.state.store = SqliteDeviceStore(settings.device_store_path)
+    # Telemetria é efêmera de propósito: não tem close(), não sobrevive a
+    # restart e não toca o SQLite (ver devices/telemetry.py).
+    app.state.telemetry = TelemetryStore()
     app.state.context_provider = NoOpContextProvider()
     app.state.moderation = OpenAIModerationPolicy(app.state.client)
     print(f"[BOOT] Servidor pronto (STT={settings.stt_model}, LLM={settings.llm_model}, "

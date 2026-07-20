@@ -36,6 +36,7 @@
 #include "net.h"
 #include "audio.h"
 #include "ui.h"
+#include "battery.h"
 #include "provisioning.h"
 
 /* ======================= FALHA FATAL ======================= */
@@ -157,6 +158,7 @@ void setup() {
   Serial.println("[BOOT] Stage 6/6: Starting WebSocket & tasks...");
 
   connectWebSocket();
+  batteryInit();          // antes do taskButtons, que é quem chama batteryTick()
   netStartTask();
   audioStartTasks();
   uiStartButtonTask();

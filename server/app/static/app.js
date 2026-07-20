@@ -116,6 +116,24 @@ function renderMeter(container, value, count, hotFrom = 0.8) {
   }
 }
 
+// ── Bateria ──────────────────────────────────────────────────────────────────
+// `battery` vem null tanto para device que nunca reportou quanto para leitura
+// obsoleta (>180 s) — o servidor decide, o JS só formata. Ver
+// app/devices/telemetry.py.
+function batteryLabel(battery) {
+  if (!battery) return "Bateria: —";
+  const volts = battery.volts.toFixed(2).replace(".", ",");
+  // O símbolo não é decoração: em bat-low a cor sozinha não informa quem não
+  // distingue vermelho.
+  return (battery.is_low ? "⚠ " : "") + `Bateria: ${volts} V`;
+}
+
+function batteryAria(battery) {
+  if (!battery) return "Bateria sem leitura recente.";
+  const volts = battery.volts.toFixed(2).replace(".", ",");
+  return battery.is_low ? `Bateria baixa: ${volts} volts.` : `Bateria: ${volts} volts.`;
+}
+
 // ── LOGIN ────────────────────────────────────────────────────────────────────
 async function onLogin(e) {
   e.preventDefault();
@@ -197,7 +215,7 @@ function renderDevices(devices) {
     const card = document.createElement("button");
     card.type = "button";
     card.className = "device-card";
-    card.setAttribute("aria-label", `Configurar ${d.device_id}`);
+    card.setAttribute("aria-label", `Configurar ${d.device_id}. ${batteryAria(d.battery)}`);
 
     const top = document.createElement("div");
     top.className = "card-top";
@@ -214,7 +232,16 @@ function renderDevices(devices) {
     meta.className = "card-meta";
     const voice = document.createElement("span");
     voice.textContent = "Voz: " + (cfg.voice || "—");
-    meta.append(voice);
+    const sep = document.createElement("span");
+    sep.className = "dot";
+    sep.setAttribute("aria-hidden", "true");
+    const bat = document.createElement("span");
+    // Deliberadamente NÃO usa renderMeter: o medidor de 5 segmentos do card é o
+    // volume, que é config editável. Bateria é medição — mesmo desenho sugeriria
+    // a mesma affordance.
+    bat.className = "card-bat" + (d.battery && d.battery.is_low ? " bat-low" : "");
+    bat.textContent = batteryLabel(d.battery);
+    meta.append(voice, sep, bat);
 
     const bottom = document.createElement("div");
     bottom.className = "card-bottom";

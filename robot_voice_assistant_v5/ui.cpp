@@ -6,6 +6,7 @@
 #include "config.h"
 #include "audio.h"
 #include "net.h"
+#include "battery.h"
 #include "TCA9555PWR.h"
 
 /* ======================= LEDS ======================= */
@@ -18,6 +19,8 @@ static bool blinkState = false;
 // acontecer ao soltar. Nesse intervalo updateLEDs() sai de fininho para não brigar
 // pelos mesmos LEDs a cada volta do loop().
 static bool btnHintActive = false;
+
+static void applyBatteryOverlay();
 
 void uiInitLeds() {
   FastLED.addLeds<WS2812B, WS2812_PIN, RGB>(leds, WS2812_COUNT)
@@ -80,6 +83,18 @@ void updateLEDs() {
 
     case STATE_RESPONDING: setAllLEDs(CRGB(0, 255, 68));  break;
   }
+
+  applyBatteryOverlay();
+}
+
+/* Bateria baixa é um estado que dura HORAS (não há corte automático), então não
+ * podia virar uma cor de tela cheia: vermelho piscando já é showErrorLEDs, e
+ * verde/azul/magenta/roxo/laranja já são estados. A distinção aqui é ESPACIAL —
+ * um único LED vermelho fixo, os outros 4 seguem comunicando o estado. */
+static void applyBatteryOverlay() {
+  if (!batteryIsLow()) return;
+  leds[BAT_LOW_LED_INDEX] = CRGB::Red;
+  FastLED.show();
 }
 
 /* ======================= VOLUME ======================= */
@@ -285,6 +300,10 @@ static void taskButtons(void* param) {
         enterDeepSleep();
       }
     }
+
+    // Carona neste laço em vez de uma task própria: aqui já se acorda a cada
+    // 50 ms no core 0, e batteryTick() sai na hora se não deu o intervalo.
+    batteryTick();
 
     vTaskDelay(pdMS_TO_TICKS(50));
   }

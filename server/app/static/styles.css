@@ -240,7 +240,11 @@ select.input {
 .card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .card-id { font-size: 1.02rem; font-weight: 650; letter-spacing: -0.01em; }
 .card-meta { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .88rem; }
-.card-meta .dot { width: 4px; height: 4px; border-radius: 50%; background: var(--muted); }
+.card-meta .dot { width: 4px; height: 4px; border-radius: 50%; background: var(--muted); flex: none; }
+/* Bateria baixa: cor + símbolo (ver batteryLabel em app.js). Cor sozinha não
+   informa quem não distingue vermelho. */
+.card-bat { white-space: nowrap; }
+.card-bat.bat-low { color: var(--danger); font-weight: 600; }
 .card-bottom { display: flex; align-items: center; gap: 12px; }
 .card-meter { display: flex; align-items: stretch; gap: 2px; height: 18px; flex: 1; }
 .card-meter .seg { flex: 1; border-radius: 2px; background: var(--line); }

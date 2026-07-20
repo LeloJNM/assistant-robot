@@ -9,6 +9,7 @@
 #include "state.h"
 #include "config.h"
 #include "audio.h"
+#include "battery.h"
 #include "secrets.h"   // BOOT_DEVICE_SECRET
 
 /* ======================= GLOBAIS ======================= */
@@ -435,6 +436,17 @@ static void taskNetwork(void* param) {
     if (currentState == STATE_LISTENING && millis() - listenStartMs > LISTEN_TIMEOUT_MS) {
       Serial.println("[TIMEOUT] Listening timed out");
       setState(STATE_IDLE);
+    }
+
+    // Telemetria de bateria (checklist 2.4) — primeira mensagem device→servidor
+    // do protocolo. Só em IDLE: um frame de texto no meio de um turno disputaria
+    // a WS com o upload do WAV, que já bloqueia o webSocket.loop().
+    if (wsConnected && currentState == STATE_IDLE && batteryShouldReport()) {
+      char msg[64];
+      snprintf(msg, sizeof(msg),
+               "{\"type\":\"telemetry\",\"battery_volts\":%.2f}", batteryVolts());
+      webSocket.sendTXT(msg);
+      Serial.printf("[BAT] Telemetria enviada: %s\n", msg);
     }
 
     vTaskDelay(pdMS_TO_TICKS(5));

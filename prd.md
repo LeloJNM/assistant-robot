@@ -80,8 +80,13 @@ Arduino Core 3.x (`robot_voice_assistant_v2/robot_voice_assistant_v2.ino:10`).
 | Buffer gravação PSRAM | 15 s / 480 000 B | `..._v2.ino:105-107` |
 
 ### 🔁 Divergências a resolver (dependem do datasheet)
-1. **BAT_ADC**: datasheet indica **GPIO1**; `robot_voice_assistant/MIGRATION_PLAN.md:667` afirma
-   **GPIO8**. → o futuro monitor de bateria deve usar o pino correto (provável **GPIO1**).
+1. **BAT_ADC**: ~~datasheet indica GPIO1; `MIGRATION_PLAN.md:667` afirma GPIO8~~ — **RESOLVIDO por
+   medição (2.4, 2026-07-19): NENHUM dos dois.** O circuito de sense está **DNP** nesta placa
+   (R1/R53/R78 = NC no esquemático). Célula a 4,11 V; varredura de todo o ADC1 (GPIO 1,2,5,6,7,8,9),
+   com e sem USB, não achou o divisor (~1370 mV esperado) — todos saturam no rail (~3154 mV) ou
+   flutuam. A doc do fabricante ainda se contradiz sobre o pino (refbat2=GPIO1, bloco de config=
+   GPIO6, demo BAT_Driver=GPIO8); só medir resolve, e aqui o resultado é "não há sinal". Detalhe em
+   `robot_voice_assistant_v5/pins.h` e no checklist 2.4.
 2. **Nº de WS2812B**: esquemático mostrava **6–7**; firmware usa `WS2812_COUNT=5`
    (`..._v2.ino:84`). → conferir quantos estão populados.
 3. **Nomenclatura do módulo**: `robot_voice_assistant/DESCRITIVO_TECNICO.md:19` diz "N8R16";
@@ -380,7 +385,11 @@ ciclo de voz completo na placa.
 
 **Fase 2 — Futuro:** RAG real (storage de arquivos + vector store + `ContextProvider` concreto);
 chat de texto de teste no app; upload streamado + TTS streamado (latência); store de produção
-(SQLite/Postgres); app nativo + BLE provisioning; barge-in; monitor de bateria; contas de usuário.
+(SQLite/Postgres); ~~app nativo + BLE provisioning~~ (**derrubado no 2.4** — contradiz §6.1/§15;
+portal+PWA já fecham a ponta-a-ponta); ~~barge-in~~ (**movido pro 2.6** — depende do full-duplex do
+VoiceEngine/Realtime, não só do half-duplex do I2S); ~~monitor de bateria~~ (**feito no 2.4**;
+software provado ponta-a-ponta, mas o sense de HW está DNP nesta placa — ver checklist 2.4);
+contas de usuário.
 
 ---
 

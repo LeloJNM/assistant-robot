@@ -43,10 +43,30 @@ class AdminLoginRequest(BaseModel):
     password: str
 
 
+class BatteryTelemetry(BaseModel):
+    """Leitura de bateria reportada pelo device (checklist 2.4).
+
+    `volts` tem `ge`/`le` DE PROPÓSITO. `VadConfig` acima declara os campos como
+    `int` puro, sem limites, e o resultado é que o device virou a única defesa
+    contra valores absurdos (ver o comentário do VAD em
+    robot_voice_assistant_v5/pins.h). Aqui a faixa é validada no servidor: o
+    limite superior de 6.0 V é folgado o bastante para qualquer célula Li-ion de
+    uma célula e apertado o bastante para rejeitar lixo de ADC flutuante.
+    """
+    volts: float = Field(ge=0.0, le=6.0)
+    is_low: bool
+
+
 class DeviceSummary(BaseModel):
-    """Item de GET /devices — device_id + config, NUNCA o secret de pareamento."""
+    """Item de GET /devices — device_id + config, NUNCA o secret de pareamento.
+
+    `battery` é None quando o device nunca reportou OU quando a última leitura
+    está obsoleta (ver TelemetryStore): robô desligado há 40 min não pode exibir
+    bateria saudável.
+    """
     device_id: str
     config: DeviceConfig
+    battery: BatteryTelemetry | None = None
 
 
 class TokenResponse(BaseModel):
