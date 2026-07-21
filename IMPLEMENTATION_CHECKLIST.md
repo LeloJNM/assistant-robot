@@ -1145,7 +1145,7 @@
       por-conexão (memória nativa entre turnos). Smoke ao vivo (uvicorn + `ws_voice_test_client.py`
       com um device em `voice_engine=realtime`) não rodado: opcional, exigiria chave OpenAI real.
 
-- [ ] **1.8 Estado "conectado" no painel + confirmação "aplicado no robô"** — (A) o app mostra por
+- [x] **1.8 Estado "conectado" no painel + confirmação "aplicado no robô"** — (A) o app mostra por
       device se a conexão ao servidor está viva, atualizando sozinho; (B) o PUT de config espera o
       robô confirmar (config_ack) antes de declarar sucesso, com os estados applied / offline /
       no_ack. Fecha a lacuna do 1.2 (servidor e device podiam divergir em silêncio: o
@@ -1221,10 +1221,16 @@
       - Firmware: `arduino-cli compile --clean --fqbn esp32:esp32:esp32s3:PSRAM=opi,PartitionScheme=huge_app,CDCOnBoot=cdc`
         → **0 erros, 0 warnings**, 50% da flash (1.577.287 B), 17% da RAM. `--clean` obrigatório (o
         `secrets.h` entra no binário, lição do 1.1/1.2).
-      **PENDENTE de verificação do usuário na placa real (por isso o item segue `[ ]`):** flash +
-      round-trip do ACK (um PUT pelo painel → serial `[WS] config_ack enviado` → painel vira "✓
-      Aplicado no robô" em vez do `no_ack`) e que um `config_ack` no meio de um turno de áudio não
-      quebra o ciclo de voz. Compilar não é testar na placa.
+      **Verificado na placa real (2026-07-21):** flash na COM3 (device robot-382685, MAC
+      44:1b:f6:85:26:38) via `arduino-cli upload` (hash verificado). Round-trip do ACK observado ao
+      vivo, com a placa apontando para o servidor da LAN do usuário (já rodando o código novo): `PUT`
+      pelo painel → serial `[WS] Config push applied & saved` →
+      `[WS] config_ack enviado: {"type":"config_ack","rev":1}` (o `rev:1` prova o contador por
+      device) → servidor `PUT /devices/robot-382685/config 200 OK` e o painel virou "✓ Aplicado no
+      robô" (não mais `no_ack`). É o critério do item, observado no hardware — compilar não bastava.
+      Não exercitado separadamente nesta sessão: um `config_ack` **no meio de um turno de áudio** (o
+      ACK sai do handler do evento WS, não durante o `sendBIN` do WAV, então o risco é baixo, mas não
+      foi estressado com fala simultânea).
       **Fora de escopo (registrado, não feito):** multi-worker (premissa acima); cancelar a espera do
       ACK na desconexão do device (YAGNI — o Future estoura no timeout → no_ack); canal ao vivo
       servidor→navegador (SSE/WS) — descartado em favor do PUT síncrono que espera o ACK; report-back
