@@ -106,6 +106,7 @@ const api = {
 
 // ── Controle de telas ────────────────────────────────────────────────────────
 function showView(name) {
+  if (name !== "list") stopListTimer();  // não vaza requisições fora da lista
   for (const v of ["login", "list", "editor"]) $("view-" + v).hidden = v !== name;
 }
 
@@ -138,6 +139,16 @@ function batteryAria(battery) {
   if (!battery) return "Bateria sem leitura recente.";
   const volts = battery.volts.toFixed(2).replace(".", ",");
   return battery.is_low ? `Bateria baixa: ${volts} volts.` : `Bateria: ${volts} volts.`;
+}
+
+// ── Estado de conexão ────────────────────────────────────────────────────────
+// Selo com TEXTO + ÍCONE (não só cor) — mesma disciplina do símbolo de bateria
+// baixa: quem não distingue verde/cinza ainda lê "Conectado"/"Offline".
+function onlineLabel(online) {
+  return online ? "🟢 Conectado" : "⚪ Offline";
+}
+function onlineAria(online) {
+  return online ? "Robô conectado." : "Robô offline.";
 }
 
 // ── LOGIN ────────────────────────────────────────────────────────────────────
@@ -183,10 +194,41 @@ function skeletons(grid) {
   }
 }
 
+// ── Auto-refresh da lista (design 2026-07-21) ────────────────────────────────
+// Enquanto a lista está aberta, re-consulta GET /devices a cada 5 s e re-renderiza
+// SEM skeleton (só o primeiro load pisca). Requisição em voo bloqueia a próxima
+// (sem sobreposição). Timer criado ao entrar na lista, limpo ao sair (showView).
+const REFRESH_MS = 5000;
+let listTimer = null;
+let listInFlight = false;
+
+function startListTimer() {
+  stopListTimer();
+  listTimer = setInterval(refreshDevices, REFRESH_MS);
+}
+function stopListTimer() {
+  if (listTimer) { clearInterval(listTimer); listTimer = null; }
+}
+
+async function refreshDevices() {
+  if (listInFlight) return;              // evita requisições sobrepostas
+  listInFlight = true;
+  try {
+    const devices = await api.listDevices();
+    renderDevices(devices);              // sem skeleton: atualização silenciosa
+  } catch (ex) {
+    // 401 numa re-consulta cai no logout já existente (tratado no api.request).
+    // Outros erros: mantém a lista atual em vez de piscar um erro transitório.
+  } finally {
+    listInFlight = false;
+  }
+}
+
 async function openList() {
   showView("list");
+  startListTimer();          // (re)arma o timer periódico ao entrar na lista
   const grid = $("device-grid");
-  skeletons(grid);
+  skeletons(grid);           // skeleton SÓ no primeiro load / refresh manual
   try {
     const devices = await api.listDevices();
     renderDevices(devices);
@@ -221,7 +263,7 @@ function renderDevices(devices) {
     const card = document.createElement("button");
     card.type = "button";
     card.className = "device-card";
-    card.setAttribute("aria-label", `Configurar ${d.device_id}. ${batteryAria(d.battery)}`);
+    card.setAttribute("aria-label", `Configurar ${d.device_id}. ${onlineAria(d.online)} ${batteryAria(d.battery)}`);
 
     const top = document.createElement("div");
     top.className = "card-top";
@@ -249,6 +291,14 @@ function renderDevices(devices) {
     bat.textContent = batteryLabel(d.battery);
     meta.append(voice, sep, bat);
 
+    // Selo de conexão em linha própria (não disputa espaço com voz/bateria).
+    const connRow = document.createElement("div");
+    connRow.className = "card-conn-row";
+    const conn = document.createElement("span");
+    conn.className = "card-conn" + (d.online ? " on" : "");
+    conn.textContent = onlineLabel(d.online);
+    connRow.append(conn);
+
     const bottom = document.createElement("div");
     bottom.className = "card-bottom";
     const meter = document.createElement("div");
@@ -259,8 +309,8 @@ function renderDevices(devices) {
     vol.textContent = (cfg.volume ?? 0) + "%";
     bottom.append(meter, vol);
 
-    card.append(top, meta, bottom);
-    card.addEventListener("click", () => openEditor(d.device_id));
+    card.append(top, meta, connRow, bottom);
+    card.addEventListener("click", () => openEditor(d.device_id, d.online));
     grid.appendChild(card);
   }
 }
@@ -328,10 +378,16 @@ function updatePersonaCount() {
   $("persona-count").textContent = `${el.value.length} / ${CAP.persona}`;
 }
 
-async function openEditor(id) {
+async function openEditor(id, online = false) {
   currentDeviceId = id;
   showView("editor");
   $("editor-id").textContent = id;
+  // Selo de conexão no cabeçalho — snapshot de quando a lista foi carregada (o
+  // auto-refresh de 5 s só roda na lista; no editor o Salvar já revela o estado
+  // real via apply_status). Texto + ícone, como no card.
+  const conn = $("editor-conn");
+  conn.textContent = onlineLabel(online);
+  conn.className = "editor-conn" + (online ? " on" : "");
   $("editor-status").textContent = "";
   $("editor-status").className = "editor-status";
   // limpa erros
@@ -427,10 +483,11 @@ async function onSave(e) {
     return;
   }
   const btn = $("config-save");
-  btn.disabled = true; btn.textContent = "Salvando…";
+  btn.disabled = true; btn.textContent = "Enviando ao robô…";
   status.textContent = ""; status.className = "editor-status";
   try {
-    const merged = await api.putConfig(currentDeviceId, diff);
+    const resp = await api.putConfig(currentDeviceId, diff);
+    const merged = resp.config;            // envelope {config, apply_status}
     loadedConfig = merged; // reidrata o snapshot com o que o servidor mesclou
     // reflete o estado salvo (ex.: voz normalizada) de volta no form
     $("volume").value = merged.volume; onVolumeInput();
@@ -442,8 +499,19 @@ async function onSave(e) {
     $("realtime-model").value = merged.realtime_model || REALTIME_MODELS[0].value;
     updateVoiceEngineFields();
     $("persona").value = merged.persona || ""; updatePersonaCount();
-    status.textContent = "Salvo"; status.className = "editor-status ok";
-    toast("Configuração salva.");
+    // Estado de aplicação no robô (design 2026-07-21).
+    if (resp.apply_status === "applied") {
+      status.textContent = "✓ Aplicado no robô"; status.className = "editor-status ok";
+      toast("Aplicado no robô.");
+    } else if (resp.apply_status === "offline") {
+      status.textContent = "Salvo. Robô offline — aplica quando reconectar";
+      status.className = "editor-status";
+      toast("Salvo. O robô está offline.");
+    } else { // no_ack
+      status.textContent = "⚠ Salvo, mas o robô não confirmou";
+      status.className = "editor-status err";
+      toast("Salvo, mas o robô não confirmou.", true);
+    }
   } catch (ex) {
     if (ex.status === 401) return;
     status.textContent = ex.message || "Falha ao salvar."; status.className = "editor-status err";

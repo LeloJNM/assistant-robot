@@ -6,7 +6,7 @@
        não são interceptados e vão direto à rede.
    Bump de CACHE troca o shell num deploy (o activate limpa as versões antigas). */
 
-const CACHE = "robot-pwa-v1";
+const CACHE = "robot-pwa-v3";
 const SHELL = [
   "/app/",
   "/app/index.html",

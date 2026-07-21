@@ -245,6 +245,11 @@ select.input {
    informa quem não distingue vermelho. */
 .card-bat { white-space: nowrap; }
 .card-bat.bat-low { color: var(--danger); font-weight: 600; }
+/* Selo de conexão: texto + ícone (ver onlineLabel em app.js). Como a bateria
+   baixa, não depende só de cor. */
+.card-conn-row { margin-top: 6px; }
+.card-conn { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: .82rem; }
+.card-conn.on { color: var(--accent); font-weight: 600; }
 .card-bottom { display: flex; align-items: center; gap: 12px; }
 .card-meter { display: flex; align-items: stretch; gap: 2px; height: 18px; flex: 1; }
 .card-meter .seg { flex: 1; border-radius: 2px; background: var(--line); }
@@ -270,7 +275,10 @@ select.input {
 @keyframes shimmer { to { background-position: -200% 0; } }
 
 /* ── Editor ── */
-.editor-id { margin: 2px 0 22px; font-size: 1.5rem; letter-spacing: -0.01em; }
+.editor-id { margin: 2px 0 6px; font-size: 1.5rem; letter-spacing: -0.01em; }
+/* Selo de conexão no cabeçalho do editor — texto + ícone, como no card. */
+.editor-conn { margin: 0 0 22px; color: var(--muted); font-size: .88rem; }
+.editor-conn.on { color: var(--accent); font-weight: 600; }
 .config-form { }
 .form-actions { display: flex; align-items: center; gap: 14px; margin-top: 26px; }
 .editor-status { color: var(--muted); font-size: .9rem; }
