@@ -66,6 +66,12 @@ class Settings(BaseSettings):
     # llm_model/tts_model em estilo e no .env.example.
     realtime_model: str = "gpt-realtime-2.1-mini"
 
+    # Timeout (s) da espera pelo config_ack do device no PUT de config (design
+    # 2026-07-21). Injetável nos testes: lido em RUNTIME no router, então um
+    # monkeypatch.setattr(settings, "config_ack_timeout_secs", 0.05) evita
+    # esperar 5 s reais. Fora do timeout o PUT devolve apply_status="no_ack".
+    config_ack_timeout_secs: float = 5.0
+
     # Áudio
     tts_sample_rate: int = 24000
     output_sample_rate: int = 16000

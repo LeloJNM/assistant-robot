@@ -13,6 +13,8 @@ de admin (Fase 1) não fala o protocolo de áudio do device.
 """
 from __future__ import annotations
 
+import asyncio
+import json
 import time
 
 import jwt
@@ -37,8 +39,19 @@ class ConnectionHub:
             if not conns:
                 self._conns.pop(device_id, None)
 
-    async def push_config(self, device_id: str, config: DeviceConfig) -> None:
-        payload = {"type": "config", **config.model_dump()}
+    def is_online(self, device_id: str) -> bool:
+        """True se há ao menos um WebSocket vivo para o device.
+
+        Fonte da verdade do estado 'conectado' (design 2026-07-21). Singleton
+        EM PROCESSO: com multi-worker o WS e o REST caem em processos diferentes
+        e isto passa a mentir — premissa documentada, fora de escopo resolver.
+        """
+        return bool(self._conns.get(device_id))
+
+    async def push_config(self, device_id: str, config: DeviceConfig, rev: int) -> None:
+        """Empurra a config nova para o device, carregando o `rev` que o ACK
+        devolve para casar com o PUT que originou o push (design 2026-07-21)."""
+        payload = {"type": "config", "rev": rev, **config.model_dump()}
         for ws in list(self._conns.get(device_id, set())):
             try:
                 await ws.send_json(payload)
@@ -46,8 +59,76 @@ class ConnectionHub:
                 pass
 
 
-# Singleton compartilhado com o router REST.
+class AckWaiter:
+    """Casa cada push de config com o ACK do device por (device_id, rev).
+
+    Responsabilidade única, separada do ConnectionHub (que só empurra). Cada PUT
+    online gera um `rev` monotônico por device, faz o push com esse rev e espera
+    o Future correspondente; o device devolve o mesmo rev e o voice_endpoint o
+    resolve. Dois saves em sequência têm revs distintos e Futures distintos, sem
+    corrida. Singleton EM PROCESSO (premissa de processo único do design).
+    """
+
+    def __init__(self) -> None:
+        self._revs: dict[str, int] = {}
+        self._pending: dict[tuple[str, int], asyncio.Future[str]] = {}
+
+    def next_rev(self, device_id: str) -> int:
+        rev = self._revs.get(device_id, 0) + 1
+        self._revs[device_id] = rev
+        return rev
+
+    async def wait(self, device_id: str, rev: int, timeout: float) -> str:
+        """Registra um Future sob (device_id, rev) e espera com timeout.
+
+        'applied' se o ACK chegar a tempo; 'no_ack' no estouro. O registro é
+        SEMPRE limpo no finally — inclusive no timeout, para um ACK atrasado
+        (device respondendo tarde) não resolver um Future de outro save.
+        """
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[str] = loop.create_future()
+        self._pending[(device_id, rev)] = fut
+        try:
+            return await asyncio.wait_for(fut, timeout)
+        except asyncio.TimeoutError:
+            return "no_ack"
+        finally:
+            self._pending.pop((device_id, rev), None)
+
+    def resolve(self, device_id: str, rev: int) -> None:
+        fut = self._pending.get((device_id, rev))
+        if fut is not None and not fut.done():
+            fut.set_result("applied")
+
+
+# Singletons compartilhados com o router REST (premissa de processo único).
 hub = ConnectionHub()
+waiter = AckWaiter()
+
+
+def _dispatch_device_text(app, device_id: str, text: str) -> None:
+    """Roteia um frame de texto do device por `type` (design 2026-07-21).
+
+    `telemetry` → bateria (como antes, 2.4); `config_ack` → resolve a espera do
+    PUT. Qualquer outra coisa (ou lixo não-JSON) é ignorada em silêncio: um frame
+    ruim não pode derrubar a conexão de voz. O ACK sem `rev` (compat de firmware
+    antigo) é tratado como não-correlacionável e apenas ignorado.
+    """
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return
+    if not isinstance(data, dict):
+        return
+    mtype = data.get("type")
+    if mtype == "telemetry":
+        volts = parse_battery_message(text)
+        if volts is not None:
+            app.state.telemetry.record_battery(device_id, volts, now=time.monotonic())
+    elif mtype == "config_ack":
+        rev = data.get("rev")
+        if isinstance(rev, int):
+            waiter.resolve(device_id, rev)
 
 
 async def voice_endpoint(websocket: WebSocket) -> None:
@@ -85,16 +166,10 @@ async def voice_endpoint(websocket: WebSocket) -> None:
 
             wav = msg.get("bytes")
             if wav is None:
-                # Frames de texto do device: hoje só telemetria (checklist 2.4).
-                # Envelope genérico de propósito — o 2.6 acrescenta campo em vez
-                # de inventar uma mensagem nova. Qualquer coisa que não seja uma
-                # telemetria válida é ignorada em silêncio: lixo vindo do device
-                # não pode derrubar a conexão de voz.
-                volts = parse_battery_message(msg.get("text") or "")
-                if volts is not None:
-                    app.state.telemetry.record_battery(
-                        device_id, volts, now=time.monotonic()
-                    )
+                # Frames de texto do device despachados por `type` (design
+                # 2026-07-21): telemetria de bateria (2.4) e config_ack. Lixo é
+                # ignorado em silêncio — não derruba a conexão de voz.
+                _dispatch_device_text(app, device_id, msg.get("text") or "")
                 continue
 
             # Marco zero do lado do servidor: o WAV inteiro já chegou. Tudo que

@@ -1,6 +1,8 @@
 """Schemas Pydantic — contratos de API compartilhados com o firmware v5."""
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator
 
 from .config import REALTIME_MODELS, settings
@@ -108,6 +110,24 @@ class DeviceSummary(BaseModel):
     device_id: str
     config: DeviceConfig
     battery: BatteryTelemetry | None = None
+    # Estado 'conectado' (design 2026-07-21) — enriquecido no router a partir do
+    # ConnectionHub, como o `battery` vem do TelemetryStore. Default False: o
+    # store (durável) não sabe o que é conexão viva e não deve saber.
+    online: bool = False
+
+
+class ConfigUpdateResult(BaseModel):
+    """Resposta do PUT /devices/{id}/config (design 2026-07-21).
+
+    Antes o corpo era o próprio DeviceConfig; agora é um envelope que carrega,
+    além da config mesclada, se o robô CONFIRMOU a aplicação ao vivo:
+      applied — o device respondeu config_ack dentro do timeout;
+      offline — o device não estava conectado (aplica no próximo boot via fetch);
+      no_ack  — estava online mas não confirmou a tempo.
+    O firmware não lê esta resposta (só o app); o device consome o push WS.
+    """
+    config: DeviceConfig
+    apply_status: Literal["applied", "offline", "no_ack"]
 
 
 class TokenResponse(BaseModel):

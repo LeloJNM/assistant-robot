@@ -66,7 +66,8 @@ def test_put_config_admin_any_device_returns_200(client):
     r = client.put(f"/devices/{DEVICE_A}/config", json={"volume": 70}, headers=_auth(token))
 
     assert r.status_code == 200
-    assert r.json()["volume"] == 70
+    # PUT agora devolve o envelope {config, apply_status} (design 2026-07-21).
+    assert r.json()["config"]["volume"] == 70
 
 
 # --- device: só no próprio id -------------------------------------------------
@@ -87,7 +88,7 @@ def test_put_config_device_own_id_returns_200(client):
     r = client.put(f"/devices/{DEVICE_A}/config", json={"volume": 33}, headers=_auth(token))
 
     assert r.status_code == 200
-    assert r.json()["volume"] == 33
+    assert r.json()["config"]["volume"] == 33
 
 
 def test_get_config_device_other_id_returns_403(client):

@@ -21,15 +21,17 @@ from .auth import (
     verify_admin_password,
     verify_token,
 )
+from .config import settings
 from .models import (
     AdminLoginRequest,
+    ConfigUpdateResult,
     DeviceAuthRequest,
     DeviceConfig,
     DeviceConfigUpdate,
     DeviceSummary,
     TokenResponse,
 )
-from .ws.voice import hub
+from .ws.voice import hub, waiter
 
 router = APIRouter()
 _bearer = HTTPBearer(auto_error=True)
@@ -112,7 +114,10 @@ async def list_devices(
     now = time.monotonic()
     return [
         summary.model_copy(
-            update={"battery": telemetry.get_battery(summary.device_id, now=now)}
+            update={
+                "battery": telemetry.get_battery(summary.device_id, now=now),
+                "online": hub.is_online(summary.device_id),
+            }
         )
         for summary in summaries
     ]
@@ -135,14 +140,26 @@ async def get_device_config(
     return await request.app.state.store.get_config(device_id)
 
 
-@router.put("/devices/{device_id}/config", response_model=DeviceConfig)
+@router.put("/devices/{device_id}/config", response_model=ConfigUpdateResult)
 async def put_device_config(
     device_id: str,
     update: DeviceConfigUpdate,
     request: Request,
     _auth: TokenPayload = Depends(require_admin_or_device),
-) -> DeviceConfig:
+) -> ConfigUpdateResult:
+    """Persiste a config e, se o device estiver online, espera ele confirmar a
+    aplicação ao vivo antes de declarar sucesso (design 2026-07-21).
+
+    offline → responde na hora, sem gerar rev nem esperar (no boot o device pega
+    a config persistida via config-fetch). online → push com um rev novo e espera
+    o config_ack: dentro do timeout = applied; estouro = no_ack.
+    """
     merged = await request.app.state.store.update_config(device_id, update)
-    # Push ao vivo para o device, se estiver conectado.
-    await hub.push_config(device_id, merged)
-    return merged
+
+    if not hub.is_online(device_id):
+        return ConfigUpdateResult(config=merged, apply_status="offline")
+
+    rev = waiter.next_rev(device_id)
+    await hub.push_config(device_id, merged, rev)
+    status = await waiter.wait(device_id, rev, settings.config_ack_timeout_secs)
+    return ConfigUpdateResult(config=merged, apply_status=status)

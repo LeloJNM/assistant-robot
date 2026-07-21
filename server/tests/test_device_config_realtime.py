@@ -59,7 +59,8 @@ def test_put_voice_engine_realtime_persiste(client):
         headers=_auth(),
     )
     assert r.status_code == 200
-    assert r.json()["voice_engine"] == "realtime"
+    # PUT agora devolve o envelope {config, apply_status} (design 2026-07-21).
+    assert r.json()["config"]["voice_engine"] == "realtime"
 
 
 def test_put_realtime_model_valido_persiste(client):
@@ -69,7 +70,7 @@ def test_put_realtime_model_valido_persiste(client):
         headers=_auth(),
     )
     assert r.status_code == 200
-    assert r.json()["realtime_model"] == "gpt-realtime-2.1"
+    assert r.json()["config"]["realtime_model"] == "gpt-realtime-2.1"
 
 
 # --- valores inválidos → 422 --------------------------------------------------
