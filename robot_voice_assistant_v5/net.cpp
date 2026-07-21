@@ -272,6 +272,20 @@ static void handleTextMessage(uint8_t* payload, size_t length) {
       saveConfig();
       Serial.println("[WS] Config push applied & saved");
     }
+    // ACK de recepção/aplicação (design 2026-07-21). Enviado SEMPRE, mesmo quando
+    // applyConfigJson devolve false (nada mudou): o admin quer confirmação de que
+    // o push chegou e foi aplicado, não de "houve diferença". O `rev` é devolvido
+    // ao servidor para casar com o PUT que originou o push. Ausente (servidor sem
+    // rev) -> ACK sem rev, que o servidor trata como não-correlacionável.
+    long rev = doc["rev"] | -1;
+    char ack[48];
+    if (rev >= 0) {
+      snprintf(ack, sizeof(ack), "{\"type\":\"config_ack\",\"rev\":%ld}", rev);
+    } else {
+      snprintf(ack, sizeof(ack), "{\"type\":\"config_ack\"}");
+    }
+    webSocket.sendTXT(ack);
+    Serial.printf("[WS] config_ack enviado: %s\n", ack);
   }
 
   // --- Ciclo de áudio ---
