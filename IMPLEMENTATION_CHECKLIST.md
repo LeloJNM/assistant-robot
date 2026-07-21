@@ -1145,6 +1145,91 @@
       por-conexão (memória nativa entre turnos). Smoke ao vivo (uvicorn + `ws_voice_test_client.py`
       com um device em `voice_engine=realtime`) não rodado: opcional, exigiria chave OpenAI real.
 
+- [ ] **1.8 Estado "conectado" no painel + confirmação "aplicado no robô"** — (A) o app mostra por
+      device se a conexão ao servidor está viva, atualizando sozinho; (B) o PUT de config espera o
+      robô confirmar (config_ack) antes de declarar sucesso, com os estados applied / offline /
+      no_ack. Fecha a lacuna do 1.2 (servidor e device podiam divergir em silêncio: o
+      `hub.push_config` era dispara-e-esquece). Item de plano de controle (Fase 1); registrado aqui
+      por ser a rodada mais recente (2026-07-21), depois do 2.6.x de realtime.
+      Design em `docs/superpowers/specs/2026-07-21-online-status-and-config-ack-design.md` e plano em
+      `docs/superpowers/plans/2026-07-21-online-status-and-config-ack.md` (ambos fechados com o
+      usuário antes de tocar em código).
+      **Premissa documentada (não resolvida):** `ConnectionHub` e o novo `AckWaiter` são singletons
+      **em processo** — pressupõe servidor de processo único (`uvicorn server.app.main:app`). Com
+      múltiplos workers o WS do device e o PUT REST caem em processos diferentes e tanto o "online"
+      quanto a espera do ACK quebram. Multi-worker fica fora de escopo.
+      **Servidor (TDD, RED visto antes de cada implementação):**
+      - Bloco A: `ConnectionHub.is_online(device_id)` (True se há ≥1 WS registrado); `DeviceSummary`
+        ganhou `online: bool = False`; `GET /devices` enriquece `online` a partir do hub **no mesmo
+        ponto e estilo** do `battery` (o store durável não sabe o que é conexão viva; o enriquecimento
+        mora no router). 3 testes em `test_devices_online.py` (offline sem conexão / online com WS
+        aberta via TestClient / volta a offline ao fechar) — RED por `KeyError: 'online'`.
+      - Bloco B: novo `AckWaiter` (responsabilidade única, separado do hub) casa PUT↔ACK por
+        `(device_id, rev)` via `asyncio.Future`: `next_rev` (contador monotônico por device),
+        `wait(…, timeout)` → `"applied"`/`"no_ack"` (sempre limpa o registro no finally, inclusive no
+        timeout, para um ACK atrasado não resolver o Future de outro save), `resolve`. `push_config`
+        passou a carregar o `rev` no payload do frame `config`. O `voice_endpoint` despacha os frames
+        de texto do device por `type` (`_dispatch_device_text`): `telemetry` → bateria (como no 2.4),
+        `config_ack` → `waiter.resolve`, resto ignorado em silêncio (lixo não derruba a voz). O PUT
+        virou: persiste → offline (`is_online` False) responde na hora **sem** gerar rev nem esperar;
+        online → `rev = next_rev`, `push_config(…, rev)`, `await wait(rev, config_ack_timeout_secs)` →
+        applied/no_ack. Resposta virou o envelope `ConfigUpdateResult {config, apply_status}` (antes
+        era o `DeviceConfig` cru; o firmware não lê essa resposta, só o app). Novo setting
+        `config_ack_timeout_secs: float = 5.0` (config.py + .env.example), lido em **runtime** →
+        injetável nos testes. 12 testes em `test_ack_waiter.py` (5, unidade) e `test_config_ack.py`
+        (7: dispatch + applied via WS com thread de fundo + offline imediato + no_ack com timeout
+        curto injetado); os 4 testes de PUT existentes (authz/realtime) migrados de `["volume"]` para
+        `["config"]["volume"]`.
+      **Decisões tomadas na execução (divergências do plano, para melhor):**
+      (1) **Sem `pytest-asyncio`** — o `AckWaiter` é testado com `asyncio.run()` em função síncrona, o
+      mesmo padrão que o `conftest.py` já usa; zero dependência nova. (2) **Teste de dispatch mais
+      robusto** que o do plano (que usava `client.portal`, frágil): testei `_dispatch_device_text` via
+      `waiter.wait`/dispatch concorrentes (API pública), deixando o round-trip real pelo WS para o
+      teste `applied` da camada de PUT (thread de fundo dirigindo o lado-device enquanto o PUT
+      bloqueia no await).
+      **App (verificação manual no navegador, padrão do 1.6):** cada card mostra 🟢 **Conectado** /
+      ⚪ **Offline** (texto + ícone, não só cor — mesma disciplina do símbolo de bateria baixa); a
+      lista re-consulta `GET /devices` a cada 5 s com `setInterval`, sem skeleton (só o 1º load pisca)
+      e com guard `listInFlight` contra requisições sobrepostas; o timer é criado ao entrar na lista e
+      **limpo em `showView`** ao sair (editor/login/logout), sem vazar requisições; 401 numa
+      re-consulta cai no logout existente. O cabeçalho do **editor** também mostra o selo (snapshot do
+      `online` passado pelo card ao `openEditor`; no editor o Salvar já revela o estado real via
+      `apply_status`). O `onSave` lê `resp.config` (envelope novo) e mostra os 3 estados: botão vira
+      "Enviando ao robô…" → applied "✓ Aplicado no robô" / offline "Salvo. Robô offline — aplica
+      quando reconectar" / no_ack "⚠ Salvo, mas o robô não confirmou".
+      **Bug de cache encontrado no teste do usuário:** o selo não aparecia porque o **service worker**
+      do 1.6 faz precache cache-first do shell — o navegador servia o `app.js` velho. O servidor já
+      entregava o novo (confirmado por `curl`). Corrigido com o **bump do `CACHE` do sw.js** (v1 → v3,
+      o mecanismo que o próprio autor do 1.6 documentou para trocar o shell num deploy). Lição: mexer
+      no shell da PWA exige bump do cache do SW.
+      **Firmware (`net.cpp`, branch `config` de `handleTextMessage`):** depois de `applyConfigJson` +
+      `saveConfig`, envia `{"type":"config_ack","rev":<rev>}` por `webSocket.sendTXT`. **Sempre** —
+      mesmo quando `applyConfigJson` retorna false (nada mudou): o admin quer confirmação de
+      recepção/aplicação, não de "houve diferença". O `rev` vem de `doc["rev"]` (sentinela -1 se
+      ausente → ACK sem rev, que o servidor trata como não-correlacionável). O ACK sai de dentro do
+      handler do evento WS, não durante o `sendBIN` do WAV.
+      **Comandos rodados e resultado observado:**
+      - Servidor: `cd server && .venv/Scripts/python -m pytest -q` → **149 passed** (137 antes + 3
+        online + 5 ack_waiter + 7 config_ack − reaproveitando; só os `InsecureKeyLengthWarning`/
+        `StarletteDeprecationWarning` de dívida conhecida, nenhum novo). RED de cada task observado
+        antes da implementação (`KeyError: 'online'`, `ImportError: AckWaiter`/`_dispatch_device_text`,
+        `KeyError: apply_status`).
+      - App: `node --check app.js` OK, CSS balanceado; **verificado no navegador pelo usuário** —
+        selo da lista acende/apaga sozinho e os 3 estados do Salvar aparecem (o `no_ack` confirmado ao
+        vivo com um robô conectado **sem** o firmware do ACK ainda, que é o comportamento correto
+        antes da Parte 3). O selo do editor foi adicionado a pedido do usuário na mesma rodada.
+      - Firmware: `arduino-cli compile --clean --fqbn esp32:esp32:esp32s3:PSRAM=opi,PartitionScheme=huge_app,CDCOnBoot=cdc`
+        → **0 erros, 0 warnings**, 50% da flash (1.577.287 B), 17% da RAM. `--clean` obrigatório (o
+        `secrets.h` entra no binário, lição do 1.1/1.2).
+      **PENDENTE de verificação do usuário na placa real (por isso o item segue `[ ]`):** flash +
+      round-trip do ACK (um PUT pelo painel → serial `[WS] config_ack enviado` → painel vira "✓
+      Aplicado no robô" em vez do `no_ack`) e que um `config_ack` no meio de um turno de áudio não
+      quebra o ciclo de voz. Compilar não é testar na placa.
+      **Fora de escopo (registrado, não feito):** multi-worker (premissa acima); cancelar a espera do
+      ACK na desconexão do device (YAGNI — o Future estoura no timeout → no_ack); canal ao vivo
+      servidor→navegador (SSE/WS) — descartado em favor do PUT síncrono que espera o ACK; report-back
+      de config-fetch no boot (o ACK cobre só o push ao vivo; o boot é REST, sem admin esperando).
+
 ---
 
 ## Referências (arquivos de leitura, não editar diretamente)
