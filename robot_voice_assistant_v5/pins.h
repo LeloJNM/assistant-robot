@@ -54,6 +54,7 @@
  */
 #define DEEP_SLEEP_LONG_PRESS_MS    3000
 #define PROVISIONING_LONG_PRESS_MS  10000
+#define EXT_PROVISIONING_LONG_PRESS_MS 5000
 #define WAKEUP_MASK  ((1ULL << GPIO_NUM_0) | (1ULL << GPIO_NUM_4))
 
 /* --- Monitor de bateria (checklist 2.4) — SENSE NÃO POPULADO NESTA PLACA ---

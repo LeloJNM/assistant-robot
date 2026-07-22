@@ -67,7 +67,7 @@ void updateLEDs() {
       // chama daqui é o loop do portal (provisioning.cpp), não o loop() do .ino.
       if (now - lastBlinkMs >= 800) {
         lastBlinkMs = now; blinkState = !blinkState;
-        setAllLEDs(blinkState ? CRGB::Magenta : CRGB::Black);
+        setAllLEDs(blinkState ? CRGB::Purple : CRGB::Black);
       }
       break;
 
@@ -295,8 +295,27 @@ static void taskButtons(void* param) {
     if (digitalRead(EXT_SLEEP_PIN) == LOW) {
       vTaskDelay(pdMS_TO_TICKS(10));
       if (digitalRead(EXT_SLEEP_PIN) == LOW) {
-        Serial.println("[BTN] IO4 sleep button -> DEEP SLEEP");
-        while (digitalRead(EXT_SLEEP_PIN) == LOW) vTaskDelay(pdMS_TO_TICKS(50));
+        const unsigned long pressStartMs = millis();
+        bool provisioningPreview = false;
+
+        while (digitalRead(EXT_SLEEP_PIN) == LOW) {
+          if (!provisioningPreview &&
+              millis() - pressStartMs >= EXT_PROVISIONING_LONG_PRESS_MS) {
+            provisioningPreview = true;
+            btnHintActive = true;
+            setAllLEDs(CRGB::Purple);
+          }
+          vTaskDelay(pdMS_TO_TICKS(50));
+        }
+
+        btnHintActive = false;
+        const unsigned long heldMs = millis() - pressStartMs;
+        if (heldMs >= EXT_PROVISIONING_LONG_PRESS_MS) {
+          Serial.printf("[BTN] IO4 long-press %lu ms -> PROVISIONING\n", heldMs);
+          requestProvisioning();
+        }
+
+        Serial.printf("[BTN] IO4 sleep button %lu ms -> DEEP SLEEP\n", heldMs);
         enterDeepSleep();
       }
     }
