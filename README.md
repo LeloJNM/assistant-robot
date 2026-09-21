@@ -21,8 +21,9 @@ barge-in — ver seção final do checklist.
   `server/data/devices.db`), serve a PWA de administração em `/app` e fala com o firmware por
   WebSocket (`/esp32/voice`).
 - **`robot_voice_assistant_v5/`** (firmware Arduino/ESP32-S3) — grava áudio do mic, manda pro
-  servidor, toca a resposta no alto-falante, mostra estado em LEDs, e tem um modo
-  `PROVISIONING` (SoftAP + captive portal) para configurar Wi-Fi sem reflash.
+  servidor, toca a resposta no alto-falante, mostra estado nos WS2812 (dentro) e nos
+  2 LEDs "olhos" (fora da carcaça), e tem um modo `PROVISIONING` (SoftAP + captive portal)
+  para configurar Wi-Fi sem reflash.
 - **`archive/`** — versões anteriores (v2/v4), usadas só como referência de leitura (pinagem,
   drivers de hardware). Não editar.
 
@@ -235,6 +236,43 @@ um turno **realtime**, configure o device em `voice_engine=realtime` pelo app an
 
 O LED muda de cor ao cruzar cada limiar (roxo = vai dormir, magenta = vai provisionar) para
 não exigir contar mentalmente.
+
+### Fiação externa (barra de pinos da Waveshare)
+
+| Sinal | Pino | Ligação |
+|---|---|---|
+| Olho esquerdo | GPIO5 | GPIO → resistor ~100 Ω → ânodo do LED azul |
+| Olho direito | GPIO6 | idem |
+| Botão PTT | IO3 | fecha para GND (pull-up interno) |
+| Botão sleep/wake | IO4 | fecha para GND (pull-up interno; acorda do deep sleep) |
+| GND | pino 16 | cátodos dos 2 olhos + botão PTT, num cabo só |
+| GND | pino 15 | botão sleep, sozinho |
+
+GND é um nó só: os 4 retornos poderiam ir num único pino. A separação acima é só mecânica
+(o botão que acorda a placa fica num fio independente). Não use GPIO em LOW como "GND
+simulado" para o botão de sleep: as GPIOs desligam no deep sleep e o wake para de funcionar.
+Se os olhos saírem trocados na carcaça, inverta `EYE_LEFT_PIN`/`EYE_RIGHT_PIN` em `pins.h`.
+
+### Olhos — tradução de estado (`eyes.*`, escolhido em `updateLEDs()` de `ui.cpp`)
+
+Os WS2812 sinalizam por cor; os olhos são monocromáticos (PWM via LEDC), então cada estado
+vira um ritmo ou uma intensidade:
+
+| Estado | WS2812 (dentro) | Olhos (fora) |
+|---|---|---|
+| Boot (`setup()`) | laranja → stages | fade-in, depois acesos fracos |
+| Erro no boot / fatal | vermelho N piscos | N piscos iguais |
+| Esperando WebSocket | verde escuro piscando | pisca lento (500 ms) |
+| Idle | verde fixo | respiração lenta (~3 s) |
+| Ouvindo | azul fixo | acesos cheio, fixos |
+| Processando | laranja piscando | pisca rápido (250 ms) |
+| Respondendo | verde-claro fixo | alternância esq/dir rápida (150 ms) |
+| Provisioning | magenta pulsando | alternância esq/dir lenta (800 ms) |
+| Preview long-press sleep | roxo | apagam |
+| Preview long-press provisioning | magenta | alternância lenta |
+| Deep sleep | fade roxo | fade-out |
+
+Sem equivalente nos olhos (de propósito): overlay de bateria baixa e barra de volume.
 
 ### Rollback de config
 

@@ -2,6 +2,7 @@
 #include "driver/rtc_io.h"
 
 #include "ui.h"
+#include "eyes.h"
 #include "state.h"
 #include "config.h"
 #include "audio.h"
@@ -38,17 +39,25 @@ void showBootStage(CRGB color, int litCount) {
     leds[i] = (i < litCount) ? color : CRGB::Black;
   }
   FastLED.show();
+  // Os olhos não têm "stages": ficam acesos fracos ("acordando") durante todo o
+  // setup(). Reescrito aqui porque cada retry do boot chama showErrorLEDs (que
+  // apaga os olhos) e depois showBootStage de novo.
+  eyesSet(EYE_DUTY_BOOT, EYE_DUTY_BOOT);
 }
 
 void showErrorLEDs(int blinkCount) {
   for (int i = 0; i < blinkCount; i++) {
     setAllLEDs(CRGB::Red);
+    eyesSet(EYE_DUTY_MAX, EYE_DUTY_MAX);
     delay(300);
     setAllLEDs(CRGB::Black);
+    eyesSet(0, 0);
     delay(200);
   }
 }
 
+/* Cada estado tem uma cor nos WS2812 (dentro da carcaça) e um ritmo nos olhos
+ * (fora). Os dois são escolhidos aqui, lado a lado, para não divergirem. */
 void updateLEDs() {
   if (btnHintActive) return;   // long-press em curso: o preview manda nos LEDs
 
@@ -59,6 +68,7 @@ void updateLEDs() {
         lastBlinkMs = now; blinkState = !blinkState;
         setAllLEDs(blinkState ? CRGB(0, 68, 0) : CRGB::Black);
       }
+      eyesSetPattern(EYES_BLINK_SLOW);
       break;
 
     case STATE_PROVISIONING:
@@ -69,20 +79,33 @@ void updateLEDs() {
         lastBlinkMs = now; blinkState = !blinkState;
         setAllLEDs(blinkState ? CRGB::Purple : CRGB::Black);
       }
+      eyesSetPattern(EYES_ALT_SLOW);
       break;
 
-    case STATE_IDLE:      setAllLEDs(CRGB::Green);        break;
-    case STATE_LISTENING: setAllLEDs(CRGB::Blue);         break;
+    case STATE_IDLE:
+      setAllLEDs(CRGB::Green);
+      eyesSetPattern(EYES_BREATHE);
+      break;
+
+    case STATE_LISTENING:
+      setAllLEDs(CRGB::Blue);
+      eyesSetPattern(EYES_ON);
+      break;
 
     case STATE_PROCESSING:
       if (now - lastBlinkMs >= 250) {
         lastBlinkMs = now; blinkState = !blinkState;
         setAllLEDs(blinkState ? CRGB(255, 136, 0) : CRGB::Black);
       }
+      eyesSetPattern(EYES_BLINK_FAST);
       break;
 
-    case STATE_RESPONDING: setAllLEDs(CRGB(0, 255, 68));  break;
+    case STATE_RESPONDING:
+      setAllLEDs(CRGB(0, 255, 68));
+      eyesSetPattern(EYES_ALT_FAST);
+      break;
   }
+  eyesTick();
 
   applyBatteryOverlay();
 }
@@ -135,6 +158,7 @@ void enterDeepSleep() {
     delay(30);
   }
   setAllLEDs(CRGB::Black);
+  eyesFadeOut(600);   // os olhos "fecham" — sinal de fora da carcaça de que dormiu
 
   audioPaEnable(false);
   netShutdown();
@@ -219,7 +243,14 @@ void handleGPIO0Button() {
       btnHintActive = true;
       setAllLEDs(band == 2 ? CRGB::Magenta   // = cor do PROVISIONING
                            : CRGB::Purple);  // = cor do deep sleep
+      // Olhos: faixa do sleep = fecham (preview de dormir); faixa do
+      // provisioning = alternância lenta, o mesmo ritmo do portal.
+      if (band == 2) eyesSetPattern(EYES_ALT_SLOW);
+      else           eyesSet(0, 0);
     }
+    // updateLEDs() sai cedo enquanto btnHintActive; a alternância do preview
+    // de provisioning precisa ser animada daqui.
+    if (band == 2) eyesTick();
     if (band == 0) lastBand = 0;
   }
 
@@ -304,7 +335,11 @@ static void taskButtons(void* param) {
             provisioningPreview = true;
             btnHintActive = true;
             setAllLEDs(CRGB::Purple);
+            eyesSetPattern(EYES_ALT_SLOW);
           }
+          // Com btnHintActive o loop() não anima os olhos; este laço já acorda
+          // a cada 50 ms, então a alternância do preview é tocada daqui.
+          if (provisioningPreview) eyesTick();
           vTaskDelay(pdMS_TO_TICKS(50));
         }
 

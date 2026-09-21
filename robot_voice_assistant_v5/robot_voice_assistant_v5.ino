@@ -18,6 +18,7 @@
  *    net.*          — Wi-Fi, /auth/device, config-fetch, WebSocket de voz
  *    audio.*        — ES8311/ES7210/I2S, VAD, tasks de mic e alto-falante
  *    ui.*           — LEDs, botões, volume, deep sleep
+ *    eyes.*         — os 2 LEDs "olhos" (PWM), sinalização visível fora da carcaça
  *    provisioning.* — SoftAP + captive portal (estado PROVISIONING)
  *    secrets.h      — bootstrap (copiar de secrets.h.example; gitignored)
  *
@@ -36,6 +37,7 @@
 #include "net.h"
 #include "audio.h"
 #include "ui.h"
+#include "eyes.h"
 #include "battery.h"
 #include "provisioning.h"
 
@@ -55,9 +57,11 @@ static void fatal(const char* msg) {
 void setup() {
   uiInitLeds();
   setAllLEDs(CRGB(255, 100, 0));  // laranja = "vivo, bootando!"
+  eyesInit();
+  eyesFadeIn(500);                // os olhos "abrem" — no lugar do delay() do Serial
+  eyesSet(EYE_DUTY_BOOT, EYE_DUTY_BOOT);
 
   Serial.begin(115200);
-  delay(500);
   Serial.println("\n\n========================================");
   Serial.println("  Robot Voice Assistant v5 — Waveshare");
   Serial.println("========================================\n");
@@ -169,8 +173,8 @@ void setup() {
   uiStartButtonTask();
 
   for (int i = 0; i < 3; i++) {
-    setAllLEDs(CRGB::Green); delay(200);
-    setAllLEDs(CRGB::Black); delay(150);
+    setAllLEDs(CRGB::Green); eyesSet(EYE_DUTY_MAX, EYE_DUTY_MAX); delay(200);
+    setAllLEDs(CRGB::Black); eyesSet(0, 0);                       delay(150);
   }
   setAllLEDs(CRGB::Green);
 

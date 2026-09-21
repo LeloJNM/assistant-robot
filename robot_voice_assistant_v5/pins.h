@@ -38,6 +38,19 @@
 #define WS2812_PIN         38
 #define WS2812_COUNT       5
 
+/* --- Olhos: 2 LEDs azuis comuns na barra de pinos (eyes.h) ---
+ * Ânodo ← resistor (~100 Ω) ← GPIO; cátodos dos dois juntos no GND da barra.
+ * Ficam do lado de fora da carcaça, onde os WS2812 não aparecem — são a
+ * sinalização visual de estado, traduzida de cor para ritmo/intensidade.
+ * PWM via LEDC; 5 kHz fica acima do flicker visível e do alcance de áudio
+ * do codec (que compartilha o mesmo 3V3). */
+#define EYE_LEFT_PIN       5
+#define EYE_RIGHT_PIN      6
+#define EYE_PWM_FREQ_HZ    5000
+#define EYE_PWM_BITS       8
+#define EYE_DUTY_MAX       255
+#define EYE_DUTY_BOOT      40     // "acordando": aceso fraco durante os stages do setup()
+
 /* --- Botão BOOT --- */
 #define BUTTON_PIN         0
 #define DEBOUNCE_MS        80
