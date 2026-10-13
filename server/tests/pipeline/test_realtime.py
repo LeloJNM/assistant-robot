@@ -26,6 +26,7 @@ from fakes import (
     rt_script,
 )
 
+from app.config import settings
 from app.models import DeviceConfig
 from app.pipeline.engine import RealtimeEngine, VoiceEngine, get_engine
 
@@ -76,6 +77,23 @@ async def _arun(client, moderation, *, history=None, config=None) -> list[dict]:
             None,  # context_provider — ignorado no realtime (fica na assinatura)
             moderation,
             history if history is not None else [],
+        )
+    )
+
+
+async def _turn(engine, client, moderation, *, history, config=None, device="dev-teste"):
+    """Roda UM turno num engine já existente (para exercitar a sessão persistente
+    reusada entre turnos — cada `_arun` cria um engine novo, o que zeraria o
+    estado por-device)."""
+    return await collect(
+        engine.run_turn(
+            client,
+            device,
+            _wav_16k(),
+            config or _config(),
+            None,
+            moderation,
+            history,
         )
     )
 
@@ -241,28 +259,24 @@ def test_audio_antes_da_transcricao_liberado_igual_ao_instantaneo():
     assert slow_types.count("tts_done") == 1
 
 
-# --- Propagação de `aclose` --------------------------------------------------
+# --- Propagação de `aclose` (semântica de sessão PERSISTENTE, §7 caso 7) ------
 
-def test_abandonar_o_gerador_fecha_a_sessao_realtime():
-    """Abandonar o turno no meio tem que FECHAR a sessão Realtime.
+def test_abandonar_o_gerador_nao_fecha_a_sessao_persistente():
+    """Abandonar o turno no meio NÃO pode fechar a sessão persistente.
 
-    Análogo ao teste de `aclose` do seam discreto: sem o fechamento, a sessão
-    (uma conexão WebSocket) vazaria até a coleta de lixo. Aqui a moderação é bem
-    mais lenta que os eventos, então o turno trava no portão — o estado em que o
-    abandono importa.
+    Isto INVERTE a expectativa do teste antigo (sessão por-turno): agora o socket
+    da Realtime sobrevive ao turno — só a task de moderação é cancelada no
+    `finally`. A conexão só fecha no `close_device` (§5.1). Abandonar o gerador no
+    meio (device desconectou) não pode derrubar uma sessão que outros turnos ainda
+    reusariam; o fechamento é responsabilidade do teardown por-conexão.
     """
 
     async def _drive():
+        engine = RealtimeEngine()
         client = FakeRealtimeClient(script=rt_script(event_delay=0.02))
         mod = FakeModeration(delay=5.0)
-        gen = RealtimeEngine().run_turn(
-            client,
-            "dev-teste",
-            _wav_16k(),
-            _config(),
-            None,
-            mod,
-            [],
+        gen = engine.run_turn(
+            client, "dev-teste", _wav_16k(), _config(), None, mod, []
         )
 
         async def _consumir():
@@ -278,14 +292,18 @@ def test_abandonar_o_gerador_fecha_a_sessao_realtime():
             await tarefa
         except asyncio.CancelledError:
             pass
-        await gen.aclose()  # o run_turn tem que propagar isto até fechar a sessão
+        await gen.aclose()  # abandono do turno — NÃO deve fechar a sessão
+
+        # A sessão continua viva e registrada; só o teardown a fecha.
+        assert not client.conn.closed, (
+            "abandonar o gerador fechou a sessão persistente — ela tem que "
+            "sobreviver ao turno e só fechar no close_device"
+        )
+        await engine.close_device("dev-teste")
         return client.conn
 
     conn = asyncio.run(_drive())
-    assert conn.closed, (
-        "abandonar o gerador não fechou a sessão Realtime — o run_turn engoliu "
-        "o aclose/GeneratorExit em vez de fechar a conexão no finally"
-    )
+    assert conn.closed, "close_device não fechou a sessão persistente"
 
 
 # --- Memória multi-turno -----------------------------------------------------
@@ -298,8 +316,11 @@ def test_history_e_reinjetado_como_itens_de_texto():
     client = FakeRealtimeClient(script=rt_script())
     _run(client, FakeModeration(), history=history)
 
+    # Os 2 primeiros itens criados são o history re-injetado (a gerência de
+    # memória Approach A insere MAIS itens de texto no fim do turno — §5.4 —, por
+    # isso a asserção é sobre o PREFIXO, não sobre o total).
     itens = client.conn.items_created
-    assert len(itens) == 2, "history não foi re-injetado como itens de conversa"
+    assert len(itens) >= 2, "history não foi re-injetado como itens de conversa"
     assert itens[0]["role"] == "user"
     assert itens[1]["role"] == "assistant"
     # Só texto — nada de re-enviar áudio antigo.
@@ -313,3 +334,172 @@ def test_history_cresce_com_o_turno():
     _run(client, FakeModeration(), history=history)
     assert history[-2] == {"role": "user", "content": "oi"}
     assert history[-1] == {"role": "assistant", "content": "Olá!"}
+
+
+# --- Sessão persistente por-conexão (§7) -------------------------------------
+
+def _text_item_ids(conn) -> list[str]:
+    """Ids dos itens de TEXTO criados na sessão (history re-injetado + trim)."""
+    return [
+        it["id"]
+        for it in conn.items_created
+        if it.get("id") and it["content"][0]["type"] in ("input_text", "output_text")
+    ]
+
+
+def test_reuso_da_sessao_entre_turnos():
+    """Caso 1: dois turnos no mesmo device → `connect` 1× só; sem session.update
+    repetido quando a config não muda."""
+    engine = RealtimeEngine()
+    client = FakeRealtimeClient(scripts=[rt_script(transcript="t1"), rt_script(transcript="t2")])
+    history: list[dict[str, str]] = []
+
+    asyncio.run(_turn(engine, client, FakeModeration(), history=history))
+    updates_apos_t1 = len(client.conn.session_updates)
+    asyncio.run(_turn(engine, client, FakeModeration(), history=history))
+
+    assert client.connect_count == 1, "reabriu o socket em vez de reusar a sessão"
+    assert len(client.conn.session_updates) == updates_apos_t1, (
+        "config igual não podia re-enviar session.update no 2º turno"
+    )
+
+
+def test_trim_de_audio_mantem_so_texto_e_poda_a_janela():
+    """Caso 2: a cada turno os itens de ÁUDIO (usuário + resposta) são apagados; o
+    contexto guardado é só texto; ao longo de N > max_history_turns turnos a janela
+    `ctx_item_ids` fica ≤ max*2 e os itens de texto mais antigos são apagados."""
+    engine = RealtimeEngine()
+    n_turns = settings.max_history_turns + 2  # ultrapassa a janela
+    scripts = [
+        rt_script(
+            transcript=f"pergunta {k}",
+            reply=(f"resposta {k}",),
+            user_item_id=f"user_audio_{k}",
+            assistant_item_id=f"assistant_audio_{k}",
+        )
+        for k in range(n_turns)
+    ]
+    client = FakeRealtimeClient(scripts=scripts)
+    history: list[dict[str, str]] = []
+    for _ in range(n_turns):
+        asyncio.run(_turn(engine, client, FakeModeration(), history=history))
+
+    conn = client.conn
+    assert client.connect_count == 1, "devia reusar a mesma sessão nos N turnos"
+
+    # Cada turno apagou os DOIS itens de áudio (custo: nada de áudio acumula).
+    for k in range(n_turns):
+        assert f"user_audio_{k}" in conn.items_deleted, f"áudio do usuário {k} não apagado"
+        assert f"assistant_audio_{k}" in conn.items_deleted, f"áudio da resposta {k} não apagado"
+
+    session = engine._sessions["dev-teste"]
+    window = settings.max_history_turns * 2
+    assert len(session.ctx_item_ids) <= window
+    assert len(session.ctx_item_ids) == window, "a janela devia ter saturado"
+
+    # O contexto guardado é SÓ texto: nenhum id de áudio sobrevive nele.
+    audio_ids = {f"user_audio_{k}" for k in range(n_turns)} | {
+        f"assistant_audio_{k}" for k in range(n_turns)
+    }
+    assert not (set(session.ctx_item_ids) & audio_ids), "id de áudio vazou no contexto"
+
+    # Poda FIFO: os sobreviventes são os últimos `window` itens de texto criados,
+    # e os mais antigos foram de fato deletados.
+    created_text = _text_item_ids(conn)
+    assert list(session.ctx_item_ids) == created_text[-window:]
+    for pruned in created_text[:-window]:
+        assert pruned in conn.items_deleted, "item de texto podado não foi apagado"
+
+
+def test_mudar_persona_ou_voz_reenvia_session_update_sem_reconectar():
+    """Caso 3a: trocar voz/persona → session.update reenviado, connect NÃO."""
+    engine = RealtimeEngine()
+    client = FakeRealtimeClient(scripts=[rt_script(), rt_script()])
+    history: list[dict[str, str]] = []
+
+    asyncio.run(_turn(engine, client, FakeModeration(), history=history, config=_config(voice="marin")))
+    n1 = len(client.conn.session_updates)
+    asyncio.run(_turn(engine, client, FakeModeration(), history=history, config=_config(voice="cedar")))
+
+    assert client.connect_count == 1, "trocar a voz não pode reabrir o socket"
+    assert len(client.conn.session_updates) == n1 + 1, "voz mudou → um session.update"
+
+
+def test_mudar_o_modelo_realtime_reconecta_e_reinjeta_history():
+    """Caso 3b: trocar realtime_model → connect re-chamado (reconecta) + history
+    re-injetado na conexão nova."""
+    engine = RealtimeEngine()
+    client = FakeRealtimeClient(scripts=[rt_script(), rt_script()])
+    history: list[dict[str, str]] = []
+
+    asyncio.run(_turn(engine, client, FakeModeration(), history=history,
+                      config=_config(realtime_model="gpt-realtime-2.1-mini")))
+    asyncio.run(_turn(engine, client, FakeModeration(), history=history,
+                      config=_config(realtime_model="gpt-realtime-2.1")))
+
+    assert client.connect_count == 2, "trocar de modelo tem que reabrir o socket"
+    conn2 = client.conns[1]
+    assert conn2.model == "gpt-realtime-2.1", "reabriu no modelo errado"
+    reinjected = [
+        it for it in conn2.items_created
+        if it["content"][0]["type"] in ("input_text", "output_text")
+    ]
+    # history após o 1º turno = [user, assistant]; re-injetado como os 2 primeiros.
+    assert reinjected[0]["role"] == "user"
+    assert reinjected[0]["content"][0]["text"] == "oi robo, tudo bem?"
+
+
+def test_reconexao_reabre_re_hidrata_e_completa_o_turno():
+    """Caso 4: uma operação de WS estoura no meio do turno → o engine reabre uma
+    vez, re-injeta o history e o turno completa com a mesma sequência observável."""
+    engine = RealtimeEngine()
+    history = [
+        {"role": "user", "content": "lembra do meu nome"},
+        {"role": "assistant", "content": "claro"},
+    ]
+    client = FakeRealtimeClient(scripts=[rt_script()], fail_on="append", fail_count=1)
+
+    types = event_types(asyncio.run(_turn(engine, client, FakeModeration(), history=history)))
+
+    assert client.connect_count == 2, "devia reabrir exatamente uma vez"
+    assert "transcription" in types
+    assert types.count("tts_start") == 1 and types.count("tts_done") == 1
+    assert "pcm" in types
+    assert types[-1] == "done"
+
+    conn2 = client.conns[1]
+    reinjected = [
+        it for it in conn2.items_created
+        if it["content"][0]["type"] in ("input_text", "output_text")
+    ]
+    assert reinjected[0]["content"][0]["text"] == "lembra do meu nome", "não re-hidratou"
+    assert conn2.audio_appended and conn2.response_created, "não refez o turno"
+
+
+def test_reconexao_que_falha_de_novo_degrada_gracioso():
+    """Caso 4 (limite): se a reabertura TAMBÉM falha → error + done, sem loop."""
+    engine = RealtimeEngine()
+    client = FakeRealtimeClient(scripts=[rt_script()], fail_on="append", fail_count=2)
+
+    types = event_types(asyncio.run(_turn(engine, client, FakeModeration(), history=[])))
+
+    assert client.connect_count == 2, "um único retry — não pode ficar em loop"
+    assert "error" in types
+    assert types[-1] == "done"
+
+
+def test_close_device_fecha_a_sessao_e_o_proximo_turno_reabre():
+    """Caso 5: close_device fecha o conn e remove a sessão; o turno seguinte reabre."""
+    engine = RealtimeEngine()
+    client = FakeRealtimeClient(scripts=[rt_script(), rt_script()])
+    history: list[dict[str, str]] = []
+
+    asyncio.run(_turn(engine, client, FakeModeration(), history=history))
+    conn1 = client.conn
+    asyncio.run(engine.close_device("dev-teste"))
+
+    assert conn1.closed, "close_device não fechou o socket"
+    assert "dev-teste" not in engine._sessions, "a sessão não saiu do dict"
+
+    asyncio.run(_turn(engine, client, FakeModeration(), history=history))
+    assert client.connect_count == 2, "não reabriu a sessão após o teardown"

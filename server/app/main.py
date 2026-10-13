@@ -1,6 +1,7 @@
 """Montagem da app FastAPI: lifespan (dependências), REST e WebSocket."""
 from __future__ import annotations
 
+import contextlib
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -36,8 +37,10 @@ async def lifespan(app: FastAPI):
     # escolha passou a ser POR DEVICE (config.voice_engine), o servidor monta
     # TODOS os motores conhecidos no boot (registro nome→instância) e o handler do
     # WS escolhe por turno. `get_engine` levanta na subida se algum nome for
-    # inválido — nunca cai em default silencioso. Os motores são stateless entre
-    # turnos, então compartilhar uma instância por nome é seguro.
+    # inválido — nunca cai em default silencioso. Uma instância por nome é
+    # compartilhada de propósito: o RealtimeEngine é STATEFUL (guarda a sessão
+    # persistente por device, design 2026-07-21), então precisa ser o mesmo objeto
+    # entre turnos e conexões; o teardown por-device acontece no voice_endpoint.
     app.state.engines = {name: get_engine(name) for name in VOICE_ENGINES}
     print(f"[BOOT] Servidor pronto (STT={settings.stt_model}, LLM={settings.llm_model}, "
           f"TTS={settings.tts_model}, realtime={settings.realtime_model}, "
@@ -45,6 +48,13 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        # Fecha as sessões Realtime vivas antes do client (evita sockets pendurados
+        # no shutdown; o teardown por-conexão já cobre o caso comum).
+        for eng in app.state.engines.values():
+            close_all = getattr(eng, "close_all", None)
+            if close_all is not None:
+                with contextlib.suppress(Exception):
+                    await close_all()
         await app.state.client.close()
         await app.state.store.close()
 

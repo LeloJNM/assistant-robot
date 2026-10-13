@@ -220,5 +220,16 @@ async def voice_endpoint(websocket: WebSocket) -> None:
     except WebSocketDisconnect:
         pass
     finally:
+        # Teardown da sessão Realtime persistente por-conexão (design 2026-07-21):
+        # os motores stateful expõem `close_device` para fechar o socket vivo do
+        # device. Duck-typing sobre os engines conhecidos — o discreto (stateless)
+        # simplesmente não tem o método, então nada acontece nele.
+        for eng in app.state.engines.values():
+            closer = getattr(eng, "close_device", None)
+            if closer is not None:
+                try:
+                    await closer(device_id)
+                except Exception as exc:  # teardown nunca derruba o desligamento
+                    print(f"[WS] falha ao fechar sessão de {device_id}: {exc}")
         hub.unregister(device_id, websocket)
         print(f"[WS] {device_id} desconectado")

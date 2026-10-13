@@ -1144,6 +1144,67 @@
       streamado (firmware — já descartado no commit `7555370`); moderação de saída; sessão Realtime
       por-conexão (memória nativa entre turnos). Smoke ao vivo (uvicorn + `ws_voice_test_client.py`
       com um device em `voice_engine=realtime`) não rodado: opcional, exigiria chave OpenAI real.
+- [x] 2.6.2 Sessão Realtime **persistente por-conexão (gerenciada)** — reusa o socket entre turnos.
+      Design em `docs/superpowers/specs/2026-07-21-realtime-persistent-session-design.md` (fechado
+      com o usuário via brainstorming). **Motivação medida** (`[TIMING]` por-estágio, 2 turnos
+      reais): o único custo grande que controlamos é o `connect` por-turno (0.59s warm / 2.27s cold);
+      `session.update`+re-injeção+upload custam ~0.02s e a moderação **não** é o gargalo (o gate
+      liberou em 2.08s, o 1º delta de áudio veio em 2.09s — nada a segurar). Objetivo: tirar o
+      `connect` do caminho crítico **sem** aumentar o custo em conversas longas.
+      **Feito em 2026-07-21 (TDD, seq. da §9 do spec):**
+      **Superfície do SDK reconfirmada em `openai==2.45.0` (§8, não chutada):**
+      `client.realtime.connect(model=...)` devolve `AsyncRealtimeConnectionManager` → aberto/fechado
+      na mão (`__aenter__`/`__aexit__`) para durar entre turnos; loop por-turno via
+      `conn.recv()` (primitivo do `async for`, determinístico numa conexão persistente);
+      `input_audio_buffer.committed.item_id` e `response.output_item.done.item.id` dão os ids dos
+      itens de ÁUDIO; `conversation.item.create` aceita **id do cliente**
+      (`RealtimeConversationItemUserMessage.id`: "may be provided by the client") → geramos os ids dos
+      itens de TEXTO e apagamos por eles sem observar `conversation.item.created`;
+      `conversation.item.delete(item_id=...)` confirmado. Reconexão do SDK (`on_reconnecting`) só liga
+      com o hook e ainda assim perde o contexto server-side → optamos pelo **retry manual único +
+      re-hidratação** (fallback garantido do §5.5).
+      **Decisões tomadas:**
+      - `RealtimeEngine` virou **stateful**: `self._sessions: dict[device_id → _Session]` (uma
+        `_Session` = mgr+conn vivos, `applied=(model,persona,voice)`, `ctx_item_ids: deque`, `lock`).
+        Continua um singleton em `app.state.engines` (mesma instância entre turnos/conexões).
+        `run_turn` mantém a **mesma assinatura/eventos** do seam — discreto, firmware, protocolo WS e
+        moderação intocados.
+      - **Ciclo do turno:** get-or-create da sessão; modelo mudou → reconecta (re-hidrata); só
+        persona/voz mudou → `session.update` barato; nada mudou → pula (marco `RT 0.sessão reusada`).
+        Consumo por `recv()` quebrando em `response.done`; **portão de moderação e tradução idênticos**.
+      - **Memória Approach A (native trimada):** ao fim do turno apaga os 2 itens de ÁUDIO (usuário +
+        resposta) e insere 2 itens de TEXTO transcrito, podando a janela em `max_history_turns*2`. O
+        áudio (caro) nunca acumula → tokens de áudio In por turno não crescem numa conversa longa. A
+        lista externa `history` (via `_remember`) segue como fonte-de-verdade durável e re-hidrata a
+        sessão na reconexão. Ramo bloqueado: também apaga o áudio e guarda só o texto (pergunta+recusa).
+      - **Reconexão/teardown:** operação de WS que estoura ANTES de qualquer saída → descarta sessão,
+        reabre uma vez, re-injeta o `history` e refaz o turno; falha na 2ª (ou queda após já ter
+        emitido) → `error`+`done` (um único retry, sem loop). `close_device(device_id)` fecha o socket
+        e some do dict — chamado no `finally` do `voice_endpoint` por duck-typing sobre os engines
+        (o discreto, stateless, não tem o método). `main.py` fecha as sessões vivas no shutdown.
+      - **`aclose` INVERTIDO (§7 caso 7):** abandonar o gerador no meio **não** fecha mais a sessão
+        persistente (ela sobrevive ao turno; só a `mod_task` é cancelada, via `inner.aclose()`
+        determinístico) — a conexão só fecha no `close_device`.
+      **Comandos rodados e resultado observado:**
+      - Baseline `cd server && .venv/Scripts/python -m pytest tests/pipeline/ -q` ANTES → **48 passed**.
+      - TDD: dublês estendidos em `fakes.py` (reuso multi-turno via `recv()` + `_TurnFeeder`,
+        `item.delete`→`items_deleted`, ids em `rt_script`, modo de falha `fail_on`/`fail_count` p/
+        reconexão); os 13 testes de contrato existentes seguiram verdes contra a produção antiga
+        (prova que a extensão dos dublês preservou o contrato). 7 casos novos escritos **falhando**
+        (RED correto: sem `close_device`, `connect` chamado 2× por reuso, sem trim, etc.), depois GREEN:
+        reuso (`connect` 1×), trim (áudio apagado + janela ≤ max*2 + poda FIFO), config (voz→update /
+        modelo→reconecta+re-injeta), reconexão (reabre+re-hidrata+completa; 2ª falha→degrada), teardown.
+      - Suíte inteira do server → **134 passed** (`tests/pipeline/` 48→**55**), zero regressão no
+        discreto. `[TIMING]` preservados + `RT 0.sessão reusada`/`RT 2.session.update (reconciliado)`.
+      **Ganho esperado (a confirmar no smoke com device real):** `RT 1.connect pronto` só no 1º turno;
+      `WS primeiro PCM enviado` de ~2.1s (warm)/~3.6s (cold) para ~1.5s; tokens de áudio In por turno
+      estáveis ao longo da conversa (prova do trim).
+      **Ajuste consciente de teste (além do caso 7):** `test_history_e_reinjetado_como_itens_de_texto`
+      afrouxou de `len == 2` p/ `>= 2` (o trim insere itens por turno) — o intento (history vira
+      `input_text`/`output_text`) segue verificado no prefixo.
+      **Fora de escopo (registrado, não feito):** pré-aquecimento da sessão no `accept` do WS (§9.9,
+      zeraria o `connect` frio do 1º turno também); uplink streamado/full-duplex; smoke ao vivo
+      (exige chave OpenAI real + device).
 
 - [x] **1.8 Estado "conectado" no painel + confirmação "aplicado no robô"** — (A) o app mostra por
       device se a conexão ao servidor está viva, atualizando sozinho; (B) o PUT de config espera o
