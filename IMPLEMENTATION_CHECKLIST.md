@@ -1205,6 +1205,21 @@
       **Fora de escopo (registrado, não feito):** pré-aquecimento da sessão no `accept` do WS (§9.9,
       zeraria o `connect` frio do 1º turno também); uplink streamado/full-duplex; smoke ao vivo
       (exige chave OpenAI real + device).
+- [ ] 2.7 **Versão offline: IA self-hosted, sem terceiros.** STT, LLM, TTS e moderação rodam num
+      PC (o do usuário agora; nuvem depois) e a ESP acessa pela LAN, sem ngrok (URL continua
+      configurável para ngrok/nuvem). Design em
+      `docs/superpowers/specs/2026-12-09-offline-voice-pipeline-design.md` (plano de 2026-12-09).
+      STT escolhido pelo usuário: **Cohere Transcribe 2.0 Nano**. Lista de LLM/TTS para testar em
+      dois níveis (8 GB e 16–24 GB) no spec.
+      - [ ] Benchmark dos modelos (`server/scripts/bench_local.py`, ~20 WAVs reais da ESP):
+            WER, tempo até 1º áudio, VRAM de pico, qualidade da voz.
+      - [ ] Engine `local` atrás do `VoiceEngine` (provedores injetáveis; Ollama via `base_url`).
+      - [ ] Moderação local (Llama Guard 3 1B) no lugar do `omni-moderation-latest`.
+      - [ ] Config por env (`LOCAL_*`) + vozes locais na PWA + custo zero no `cost.py`.
+      - [ ] Servidor na LAN (`0.0.0.0:8000`, firewall, `.bat` sem ngrok).
+      - [ ] (Opcional) Descoberta do servidor por mDNS (`zeroconf` no servidor, `ESPmDNS` no
+            firmware com `serverUrl=auto`). Fora isso, **o firmware não precisa mudar**.
+      - [ ] Verificado na placa: turno completo com a internet do PC desconectada.
 
 - [x] **1.8 Estado "conectado" no painel + confirmação "aplicado no robô"** — (A) o app mostra por
       device se a conexão ao servidor está viva, atualizando sozinho; (B) o PUT de config espera o
