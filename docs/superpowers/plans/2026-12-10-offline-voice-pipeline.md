@@ -35,7 +35,7 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 |---|---|
 | **Parte atual** | PARTE 2 **código concluído** (aguardando check-in do usuário e o check de saída com os serviços no ar). Próxima: PARTE 3 |
 | **Última task concluída** | T8 (health check e aquecimento no startup) |
-| **Branch / PR** | PARTE 2: branch `feat/2.7-parte-2` (PR ainda não aberto). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
+| **Branch / PR** | PARTE 2: branch `feat/2.7-parte-2`, PR #2 (https://github.com/LeloJNM/assistant-robot/pull/2), aguardando merge do usuário. PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
 | **Próximo passo** | Usuário: instalar o sidecar e o Kokoro e rodar o check de saída da PARTE 2. Depois, T9 (PWA) |
 | **Bloqueios do usuário** | Nenhum para começar a PARTE 2. Ver "Já disponível no PC" logo abaixo. |
