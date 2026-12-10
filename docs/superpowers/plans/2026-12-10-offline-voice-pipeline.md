@@ -33,11 +33,11 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 
 | | |
 |---|---|
-| **Parte atual** | PARTE 3 **concluída** (aguardando merge do PR #3). Próxima: PARTE 4 |
-| **Última task concluída** | T10 (`Iniciar Robot Server (LAN).bat`) |
-| **Branch / PR** | PARTE 3: branch `feat/2.7-parte-3`, PR #3 (https://github.com/LeloJNM/assistant-robot/pull/3), aguardando merge do usuário. PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
+| **Parte atual** | PARTE 4 em andamento (PARTE 3 mergeada no PR #3) |
+| **Última task concluída** | T11 (gravar os WAVs da ESP) |
+| **Branch / PR** | PARTE 4: branch `feat/2.7-parte-4` (PR ainda não aberto). PARTE 3: PR #3 (mergeado). PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
-| **Próximo passo** | Check-in da PARTE 3 com o usuário; depois PARTE 4 (T11) |
+| **Próximo passo** | T12 (núcleo do `bench_local.py`) |
 | **Bloqueios do usuário** | Nenhum. Ver "Já disponível no PC" logo abaixo. |
 
 ### Já disponível no PC (levantado em 2026-12-10)
@@ -279,7 +279,7 @@ A0/A1/A2/K1/K2. O `bench_report.py` junta os dois CSVs numa tabela por combinaç
   1º `pcm` e o fim do `run_pipeline`.
 - Colunas do CSV = campos de `TurnResult`, nessa ordem, mais `vram_peak_mib` por combinação.
 
-- [ ] **T11. Gravar os WAVs da ESP**
+- [x] **T11. Gravar os WAVs da ESP**
   - **Arquivo:** `server/app/ws/voice.py`, com a config nova `bench_record_dir: str = ""` em
     `config.py` e `.env.example` (`BENCH_RECORD_DIR`).
   - Com a pasta definida, cada WAV recebido é salvo como `<device_id>_<AAAAMMDD-HHMMSS>.wav` antes
@@ -288,6 +288,8 @@ A0/A1/A2/K1/K2. O `bench_report.py` junta os dois CSVs numa tabela por combinaç
     aparece com os bytes recebidos, e sem ela nada é gravado.
   - **Check:** pytest verde.
   - **Usuário:** gravar ~20 falas (crianças e adultos) e escrever o `.txt` de cada uma.
+  - **Feito:** 3 testes novos (grava os bytes, não sobrescreve no mesmo segundo, vazio não grava).
+    Dois turnos no mesmo segundo ganham o sufixo `-1`, `-2`...; uma falha de disco só vira log.
 
 - [ ] **T12. Núcleo do `bench_local.py`**
   - **Arquivos:** `server/scripts/bench_local.py`, `server/scripts/bench_combos.json` (as

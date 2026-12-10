@@ -92,6 +92,11 @@ class Settings(BaseSettings):
     local_tts_sample_rate: int = 24000  # taxa do PCM que o TTS local devolve
     local_moderation_model: str = "llama-guard3:1b"  # no Ollama (mesmo base_url do LLM)
 
+    # Benchmark (item 2.7, PARTE 4): com uma pasta aqui, cada WAV recebido da ESP
+    # é salvo como <device_id>_<AAAAMMDD-HHMMSS>.wav antes do turno, para virar
+    # entrada do server/scripts/bench_local.py. Vazio (o padrão) não grava nada.
+    bench_record_dir: str = ""
+
     # Áudio
     tts_sample_rate: int = 24000
     output_sample_rate: int = 16000
