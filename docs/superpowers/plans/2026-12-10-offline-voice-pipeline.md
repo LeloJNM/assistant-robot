@@ -33,11 +33,11 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 
 | | |
 |---|---|
-| **Parte atual** | PARTE 1 (em andamento) |
-| **Última task concluída** | T4 (moderação Llama Guard) |
-| **Último commit** | `b512d30` (o commit da última task é o seguinte a este) |
-| **Próximo passo** | T5 |
-| **Bloqueios do usuário** | nenhum na PARTE 1 |
+| **Parte atual** | PARTE 1 **concluída** (aguardando check-in do usuário). Próxima: PARTE 2 |
+| **Última task concluída** | T5 (`LocalEngine` + config) |
+| **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
+| **Próximo passo** | T6 (sidecar de STT) |
+| **Bloqueios do usuário** | Para a PARTE 2: instalar o Ollama e o Python 3.12 (`py -3.12`) e ter Docker Desktop com GPU **ou** aceitar o Kokoro-FastAPI nativo. A sessão da PARTE 2 confere antes de começar. |
 
 ### Prompt para continuar numa sessão nova
 
@@ -122,7 +122,7 @@ ao do `discrete`.
   - **Teste:** `tests/test_moderation_llama_guard.py`, cobrindo safe, unsafe, off e erro.
   - **Check:** pytest verde.
 
-- [ ] **T5. `LocalEngine` + config**
+- [x] **T5. `LocalEngine` + config**
   - **Config:** novos campos `local_*` em `config.py` e `.env.example`:
     - STT: `local_stt_base_url`, `local_stt_model`, `local_stt_language`;
     - LLM: `local_llm_base_url`, `local_llm_model`;
@@ -142,7 +142,7 @@ ao do `discrete`.
     - o PUT de config aceita `voice_engine="local"`.
   - **Check:** pytest verde.
 
-**Check-in com o usuário.**
+**Check-in com o usuário.** Resultado da PARTE 1: `pytest` com 175 passed (base: 149). 26 testes novos: resampler, etapas, Llama Guard, LocalEngine e PUT `local`.
 
 ---
 
@@ -250,3 +250,17 @@ ao do `discrete`.
   sobreamostrado) não serve para 22.05k→16k (up=320/down=441). A saída 24k→16k ficou
   **idêntica byte a byte** à anterior (conferido com chunks de 14400 e 1000). Velocidade: 5 s de
   áudio a 22.05k em ~26 ms.
+- 2026-12-10 (T2): os parâmetros novos são keyword-only (`model=`, `language=`, `extra_body=`,
+  `src_rate=`). `None` mantém o default de `settings`, então o caminho da OpenAI não mudou.
+- 2026-12-10 (T3): `_speak` recebe `Providers`. O `realtime.py` usa
+  `Providers.openai(client)` para falar a recusa de moderação.
+- 2026-12-10 (T4): o teste ficou em `tests/test_moderation_llama_guard.py`, porque não existe a
+  pasta `tests/moderation/`. A resposta do Llama Guard é interpretada de forma tolerante:
+  maiúsculas e espaços são aceitos, e uma resposta vazia ou estranha libera (fail-open com log).
+- 2026-12-10 (T5): o `LocalEngine` constrói os clientes **na primeira vez que é usado**.
+  Construir 3 `AsyncOpenAI` custa ~1 s por causa do contexto SSL do httpx, e isso deixava cada
+  boot (e cada `TestClient`) 1 s mais lento: a suíte foi de 21 s para 58 s.
+- 2026-12-10 (T5): uma voz é tratada como "do Kokoro" pelo padrão `^[a-z][fm]_nome$` (`pf_dora`,
+  `pm_alex`...). Qualquer outra (ex.: `marin`) cai em `LOCAL_TTS_VOICE`.
+- 2026-12-10 (T5): `LOCAL_LLM_EXTRA_BODY` (JSON) repassa opções ao Ollama, por exemplo para
+  desligar o "thinking" do Qwen3. Vale confirmar na PARTE 2 qual campo o Ollama aceita.

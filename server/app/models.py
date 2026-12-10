@@ -10,7 +10,8 @@ from .config import REALTIME_MODELS, settings
 # Motores de voz válidos (checklist 2.6). O device escolhe um; um valor fora
 # disso no PUT devolve 422, no mesmo espírito do get_engine que derruba a subida
 # em vez de cair em default silencioso.
-VOICE_ENGINES = ("discrete", "realtime")
+# "local" (item 2.7) = pipeline discreto com IA self-hosted, sem terceiros.
+VOICE_ENGINES = ("discrete", "realtime", "local")
 
 
 def _validate_voice_engine(value: str) -> str:

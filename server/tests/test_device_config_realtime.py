@@ -91,3 +91,17 @@ def test_put_realtime_model_invalido_retorna_422(client):
         headers=_auth(),
     )
     assert r.status_code == 422
+
+
+# --- engine local (item 2.7) ---------------------------------------------------
+
+def test_put_voice_engine_local_persiste(client):
+    r = client.put(
+        f"/devices/{DEVICE}/config",
+        json={"voice_engine": "local", "voice": "pf_dora"},
+        headers=_auth(),
+    )
+    assert r.status_code == 200
+    body = client.get(f"/devices/{DEVICE}/config", headers=_auth()).json()
+    assert body["voice_engine"] == "local"
+    assert body["voice"] == "pf_dora"

@@ -72,6 +72,26 @@ class Settings(BaseSettings):
     # esperar 5 s reais. Fora do timeout o PUT devolve apply_status="no_ack".
     config_ack_timeout_secs: float = 5.0
 
+    # Engine "local" (item 2.7): IA self-hosted, nenhuma chamada a terceiros.
+    # Cada etapa é um serviço em localhost que fala o formato HTTP "estilo
+    # OpenAI" (/v1/...), então o pipeline discreto é reaproveitado trocando só
+    # base_url e modelo (ver pipeline/providers.py). Trocar modelo = trocar env.
+    # Para levar uma etapa à nuvem, basta apontar o base_url dela para lá.
+    local_stt_base_url: str = "http://localhost:8001/v1"   # sidecar server/sidecars/stt
+    local_stt_model: str = "cohere-transcribe-2.0-nano"
+    local_stt_language: str = "pt"
+    local_llm_base_url: str = "http://localhost:11434/v1"  # Ollama
+    local_llm_model: str = "gemma4:e4b"
+    # Campos fora do schema da OpenAI repassados ao Ollama (JSON no .env), ex.:
+    # LOCAL_LLM_EXTRA_BODY={"reasoning_effort":"none"} para desligar o
+    # "thinking" do Qwen3 e não atrasar o primeiro token.
+    local_llm_extra_body: dict = {}
+    local_tts_base_url: str = "http://localhost:8880/v1"   # Kokoro-FastAPI
+    local_tts_model: str = "kokoro"
+    local_tts_voice: str = "pf_dora"   # voz usada quando a do device não é do Kokoro
+    local_tts_sample_rate: int = 24000  # taxa do PCM que o TTS local devolve
+    local_moderation_model: str = "llama-guard3:1b"  # no Ollama (mesmo base_url do LLM)
+
     # Áudio
     tts_sample_rate: int = 24000
     output_sample_rate: int = 16000
