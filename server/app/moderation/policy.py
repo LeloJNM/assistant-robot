@@ -62,6 +62,50 @@ class OpenAIModerationPolicy(ModerationPolicy):
         return ModerationVerdict(blocked=False)
 
 
+class LlamaGuardModerationPolicy(ModerationPolicy):
+    """Moderação local com o Llama Guard 3 servido pelo Ollama (item 2.7).
+
+    Substitui a OpenAI Moderation no engine `local`. O `client` é um
+    `AsyncOpenAI` apontado para o Ollama (`/v1`), então a chamada é um chat
+    completion comum: o modelo recebe a fala do usuário e responde `safe` ou
+    `unsafe` seguido das categorias violadas (`S1`..`S14`).
+
+    Mesma semântica da `OpenAIModerationPolicy`: nível "off" e texto vazio nem
+    chamam o modelo. Erro na chamada ou resposta fora do formato deixam passar
+    (fail-open com log), porque a moderação não pode derrubar a conversa.
+    """
+
+    def __init__(self, client: AsyncOpenAI, model: str):
+        self._client = client
+        self._model = model
+
+    async def check(self, text: str, level: str) -> ModerationVerdict:
+        if level == "off" or not text.strip():
+            return ModerationVerdict(blocked=False)
+
+        try:
+            resp = await self._client.chat.completions.create(
+                model=self._model,
+                messages=[{"role": "user", "content": text}],
+                temperature=0,
+            )
+            raw = (resp.choices[0].message.content or "").strip()
+        except Exception as exc:  # fail-open com log — não derruba a conversa
+            print(f"[MOD] Llama Guard call failed, allowing: {exc}")
+            return ModerationVerdict(blocked=False)
+
+        lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+        if not lines:
+            print(f"[MOD] Llama Guard: resposta vazia/inesperada {raw!r}, allowing")
+            return ModerationVerdict(blocked=False)
+        if lines[0].lower() == "unsafe":
+            reason = lines[1].replace(" ", "") if len(lines) > 1 else "unsafe"
+            return ModerationVerdict(blocked=True, reason=reason)
+        if lines[0].lower() != "safe":
+            print(f"[MOD] Llama Guard: resposta inesperada {raw!r}, allowing")
+        return ModerationVerdict(blocked=False)
+
+
 class NoOpModerationPolicy(ModerationPolicy):
     async def check(self, text: str, level: str) -> ModerationVerdict:
         return ModerationVerdict(blocked=False)

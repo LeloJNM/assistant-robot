@@ -44,18 +44,27 @@ async def synthesize_pcm16k(client: AsyncOpenAI, text: str, voice: str) -> bytes
 
 
 async def stream_pcm16k(
-    client: AsyncOpenAI, text: str, voice: str,
+    client: AsyncOpenAI,
+    text: str,
+    voice: str,
+    *,
+    model: str | None = None,
+    src_rate: int | None = None,
 ) -> AsyncIterator[bytes]:
     """Sintetiza `text` e yield'a chunks de PCM16 16 kHz incrementalmente.
 
     Cada yield é um bloco de ~300 ms (ou menos no final) já reamostrado para
     16 kHz via `StreamingResampler`, pronto para enviar pelo WebSocket.
+
+    `model`/`src_rate` (item 2.7): o engine local aponta o `client` para o
+    Kokoro-FastAPI (ou outro TTS em localhost) e informa a taxa do PCM que ele
+    devolve. `None` = OpenAI (`settings.tts_model`, 24 kHz).
     """
-    resampler = StreamingResampler()
+    resampler = StreamingResampler(src_rate=src_rate)
     buf = bytearray()
 
     async with client.audio.speech.with_streaming_response.create(
-        model=settings.tts_model,
+        model=model or settings.tts_model,
         voice=voice,
         input=text,
         response_format="pcm",

@@ -45,6 +45,10 @@ async def lifespan(app: FastAPI):
     print(f"[BOOT] Servidor pronto (STT={settings.stt_model}, LLM={settings.llm_model}, "
           f"TTS={settings.tts_model}, realtime={settings.realtime_model}, "
           f"out={settings.output_sample_rate} Hz)")
+    print(f"[BOOT] Engine local: STT={settings.local_stt_model}@{settings.local_stt_base_url}, "
+          f"LLM={settings.local_llm_model}@{settings.local_llm_base_url}, "
+          f"TTS={settings.local_tts_model}/{settings.local_tts_voice}@{settings.local_tts_base_url}, "
+          f"MOD={settings.local_moderation_model}")
     try:
         yield
     finally:

@@ -22,10 +22,11 @@ Decisão de design (ref. IMPLEMENTATION_CHECKLIST.md):
 """
 from __future__ import annotations
 
+from functools import lru_cache
 from math import gcd
 
 import numpy as np
-from scipy.signal import firwin, lfilter, lfilter_zi, resample_poly
+from scipy.signal import firwin, resample_poly
 
 from ..config import settings
 
@@ -94,22 +95,43 @@ def _design_filter(up: int, down: int) -> np.ndarray:
     return h.astype(np.float64)
 
 
-# Filtro pré-computado no import — mesmo para todas as instâncias de
-# StreamingResampler (depende só de _UP/_DOWN, que são constantes do módulo).
-_H = _design_filter(_UP, _DOWN) if _UP != _DOWN else np.array([], dtype=np.float64)
+@lru_cache(maxsize=8)
+def _polyphase_bank(up: int, down: int) -> tuple[np.ndarray, int, int]:
+    """Banco polifásico do filtro de `_design_filter`, por par de taxas.
+
+    Linha `r` = coeficientes h[r], h[r+up], h[r+2up], ... (zero-padded até J).
+    Devolve (banco J-colunas, J, half_len). Com cache: o par 24k→16k do TTS da
+    OpenAI e o 22.05k→16k do Piper (engine local, item 2.7) são calculados uma
+    vez só por processo, como o antigo `_H` pré-computado no import.
+    """
+    h = _design_filter(up, down)
+    n_taps = h.size
+    j = -(-n_taps // up)  # ceil
+    padded = np.zeros(j * up, dtype=np.float64)
+    padded[:n_taps] = h
+    bank = padded.reshape(j, up).T.copy()  # bank[r, k] = h[r + k*up]
+    return bank, j, (n_taps - 1) // 2
 
 
 class StreamingResampler:
     """Resampler com estado para uso chunk-a-chunk sem artefatos nas bordas.
 
-    Implementa o resampling polifásico em 3 passos clássicos:
-    1. Upsample por _UP (inserção de zeros)
-    2. Filtro FIR anti-aliasing via lfilter com estado (zi/zf)
-    3. Downsample por _DOWN (decimação)
+    Matematicamente é o resampling clássico em 3 passos — upsample por `up`
+    (zeros), FIR anti-aliasing (o mesmo filtro Kaiser do `resample_poly`),
+    decimação por `down` — mas calculado na forma POLIFÁSICA: cada amostra de
+    saída y[m] = Σ_k bank[r][k] · x[p//up − k], com p = m·down e r = p mod up.
+    Só as amostras que sobrevivem à decimação são calculadas e os zeros
+    inseridos nunca são multiplicados. Isso importa para razões "feias": 24k→16k
+    é up=2/down=3, mas 22.05k→16k (Piper, item 2.7) é up=320/down=441 — no
+    caminho ingênuo (lfilter sobre o sinal sobreamostrado) seriam bilhões de
+    operações por segundo de áudio.
 
-    O estado do filtro (zf) é salvo entre chamadas de push(), garantindo
-    continuidade perfeita. A fase do downsample também é rastreada para
-    manter alinhamento correto entre chunks.
+    O estado entre pushes é o histórico das últimas J−1 amostras de entrada
+    (J = taps por fase) e o índice da próxima amostra de saída — por isso N
+    chunks produzem exatamente os mesmos bytes que 1 push grande.
+
+    Taxas: `src_rate`/`dst_rate` (default: `settings.tts_sample_rate` →
+    `settings.output_sample_rate`, i.e. 24 kHz → 16 kHz).
 
     Uso::
 
@@ -123,22 +145,27 @@ class StreamingResampler:
             yield tail
     """
 
-    def __init__(self) -> None:
-        if _H.size > 0:
-            # Estado do filtro: condições iniciais para lfilter.
-            # lfilter_zi retorna a resposta ao degrau unitário do filtro,
-            # que usamos escalada por 0 (início do sinal = silêncio).
-            self._zi = lfilter_zi(_H, 1.0) * 0.0
-        else:
-            self._zi = None
-        # Fase do downsampler: em qual posição do ciclo de _DOWN estamos.
-        self._down_phase = 0
+    def __init__(self, src_rate: int | None = None, dst_rate: int | None = None) -> None:
+        src = src_rate or settings.tts_sample_rate
+        dst = dst_rate or settings.output_sample_rate
+        g = gcd(src, dst)
+        self._up = dst // g
+        self._down = src // g
+        self._passthrough = self._up == self._down
+        if not self._passthrough:
+            self._bank, self._j, self._half_len = _polyphase_bank(self._up, self._down)
+            # Histórico de entrada; começa com J−1 zeros = silêncio antes do
+            # sinal (equivale ao zi=0 do lfilter da versão anterior).
+            self._buf = np.zeros(self._j - 1, dtype=np.float64)
+            self._buf_start = -(self._j - 1)  # índice global de _buf[0]
+        self._n_in = 0       # amostras de entrada consumidas
+        self._next_out = 0   # índice global da próxima amostra de saída
         self._has_data = False
         self._flushed = False
 
     def push(self, pcm_bytes: bytes) -> bytes:
-        """Recebe PCM16 LE 24 kHz, devolve PCM16 LE 16 kHz (pode ser vazio)."""
-        if _UP == _DOWN:
+        """Recebe PCM16 LE em src_rate, devolve PCM16 LE em dst_rate (pode ser vazio)."""
+        if self._passthrough:
             return pcm_bytes
         if not pcm_bytes:
             return b""
@@ -148,26 +175,29 @@ class StreamingResampler:
             return b""
 
         self._has_data = True
+        self._buf = np.concatenate((self._buf, new))
+        self._n_in += new.size
 
-        # 1. Upsample: insere _UP-1 zeros entre cada amostra.
-        upsampled = np.zeros(new.size * _UP, dtype=np.float64)
-        upsampled[::_UP] = new
-
-        # 2. Filtro FIR com estado contínuo.
-        filtered, self._zi = lfilter(_H, 1.0, upsampled, zi=self._zi)
-
-        # 3. Downsample: pega cada _DOWN-ésima amostra, respeitando a fase.
-        decimated = filtered[self._down_phase::_DOWN]
-
-        # Atualiza a fase para o próximo chunk.
-        total_up = len(filtered)
-        next_sample_pos = self._down_phase + len(decimated) * _DOWN
-        self._down_phase = next_sample_pos - total_up
-
-        if decimated.size == 0:
+        # Saída m é calculável quando p//up ≤ última entrada, p = m·down.
+        last_m = (self._n_in * self._up - 1) // self._down
+        if last_m < self._next_out:
             return b""
+        ms = np.arange(self._next_out, last_m + 1, dtype=np.int64)
+        p = ms * self._down
+        phases = p % self._up
+        base = p // self._up - self._buf_start
+        idx = base[:, None] - np.arange(self._j, dtype=np.int64)[None, :]
+        y = (self._buf[idx] * self._bank[phases]).sum(axis=1)
+        self._next_out = last_m + 1
 
-        out = np.clip(np.rint(decimated), -32768, 32767).astype("<i2")
+        # Descarta o histórico que nenhuma saída futura vai ler.
+        next_base = (self._next_out * self._down) // self._up
+        keep_from = next_base - (self._j - 1) - self._buf_start
+        if keep_from > 0:
+            self._buf = self._buf[keep_from:]
+            self._buf_start += keep_from
+
+        out = np.clip(np.rint(y), -32768, 32767).astype("<i2")
         return out.tobytes()
 
     def flush(self) -> bytes:
@@ -176,14 +206,13 @@ class StreamingResampler:
         Chama uma vez ao final do stream. Após flush(), a instância não
         deve ser reutilizada.
         """
-        if _UP == _DOWN or self._flushed or not self._has_data:
+        if self._passthrough or self._flushed or not self._has_data:
             return b""
         self._flushed = True
 
-        # O delay do grupo do filtro é half_len amostras na taxa upsampled.
-        # Empurramos half_len/_UP + 1 amostras de silêncio no input para
+        # O delay de grupo do filtro é half_len amostras na taxa upsampled.
+        # Empurramos half_len/up + 1 amostras de silêncio na entrada para
         # drenar as últimas amostras retidas no delay line.
-        half_len = (_H.size - 1) // 2
-        drain_samples = half_len // _UP + 1
+        drain_samples = self._half_len // self._up + 1
         silence = np.zeros(drain_samples, dtype="<i2")
         return self.push(silence.tobytes())
