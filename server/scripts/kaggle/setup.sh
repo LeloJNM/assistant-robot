@@ -55,16 +55,27 @@ wait_http() {
 
 # --------------------------------------------------------------------- STT
 start_stt() {
-  local backend="$1"
+  local backend="$1" t=0
   pkill -f "uvicorn app:app --host 127.0.0.1 --port 8001" 2>/dev/null || true
-  sleep 2
+  # Espera o sidecar antigo sair: senão o /health dele responderia pelo novo.
+  while curl -fsS -m 2 -o /dev/null http://127.0.0.1:8001/health 2>/dev/null; do
+    t=$((t + 1))
+    [ "$t" -le 60 ] || die "o sidecar de STT antigo não saiu da porta 8001"
+    sleep 1
+  done
   echo "[setup] subindo o sidecar de STT com STT_BACKEND=$backend"
   (cd "$STT_DIR" && CUDA_VISIBLE_DEVICES="$GPU_AUDIO" STT_BACKEND="$backend" \
     setsid nohup "$WORK/venv-stt/bin/python" -m uvicorn app:app --host 127.0.0.1 --port 8001 \
     > "$LOG/stt-$backend.log" 2>&1 &)
   # 1ª subida baixa os pesos do Hugging Face: espera longa.
   wait_http http://127.0.0.1:8001/health "STT ($backend)" 1800
-  curl -fsS http://127.0.0.1:8001/health; echo
+  # Confere que é o backend pedido (o bench escolhe as combinações por ele).
+  # (sem `curl | grep -q`: com pipefail, o SIGPIPE do curl faria falhar à toa)
+  local health
+  health=$(curl -fsS http://127.0.0.1:8001/health)
+  [[ "$health" == *"\"backend\":\"$backend\""* ]] \
+    || die "o STT subiu com outro backend: $health"
+  echo "$health"
 }
 
 if [ "${1:-}" = "restart-stt" ]; then

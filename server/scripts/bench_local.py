@@ -219,6 +219,14 @@ async def measure_turn(
     except Exception as exc:  # a rodada não para por causa de um turno
         error = f"{type(exc).__name__}: {exc}"
     total_s = time.perf_counter() - t0
+    # Falhas que o pipeline engole sem evento `error` (o `_speak` ignora a frase
+    # que falha no TTS) ou que não são um turno de verdade: sem isso a linha
+    # entraria no relatório com um `total_s` curto e "0 erros".
+    if error is None and stt_s is not None:
+        if not transcript.strip():
+            error = "transcrição vazia"
+        elif pcm_bytes == 0:
+            error = "sem áudio na resposta (TTS falhou?)"
 
     has_wer = sample.reference is not None and stt_s is not None
     return TurnResult(
@@ -267,11 +275,32 @@ async def stt_backend(http: httpx.AsyncClient, stt_base_url: str) -> str | None:
         return None
 
 
+def _combo_models(combo: Combo) -> list[str]:
+    return [combo.llm_model] + ([combo.moderation_model] if combo.moderation_model else [])
+
+
+async def missing_models(http: httpx.AsyncClient, llm_base_url: str, combo: Combo) -> list[str]:
+    """Os modelos da combinação que o Ollama não tem (`GET /api/tags`).
+
+    O Llama Guard é fail-open: sem o modelo, a combinação seria medida SEM
+    moderação e nada apareceria no CSV. Se a lista não puder ser lida, não
+    bloqueia (o erro aparece no turno).
+    """
+    try:
+        resp = await http.get(f"{_service_root(llm_base_url)}/api/tags", timeout=10)
+        resp.raise_for_status()
+        listed = resp.json()["models"]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        print(f"[BENCH] não consegui listar os modelos do Ollama ({exc})")
+        return []
+    names = {m.get("name") for m in listed} | {m.get("model") for m in listed}
+    return [m for m in _combo_models(combo) if m not in names]
+
+
 async def unload_models(http: httpx.AsyncClient, llm_base_url: str, combo: Combo) -> None:
     """Tira da VRAM os modelos da combinação (`keep_alive: 0` na API do Ollama),
     para a próxima combinação medir com a GPU livre."""
-    models = [combo.llm_model] + ([combo.moderation_model] if combo.moderation_model else [])
-    for model in models:
+    for model in _combo_models(combo):
         try:
             await http.post(
                 f"{_service_root(llm_base_url)}/api/generate",
@@ -391,6 +420,20 @@ async def run_bench(
     for combo in combos:
         print(f"[BENCH] {combo.id}: {combo.llm_model} | STT {combo.stt_backend} | "
               f"moderação {combo.moderation_model or 'desligada'}")
+        missing = await missing_models(http, llm_base_url, combo)
+        if missing:
+            error = f"modelo ausente no Ollama: {', '.join(missing)} (ollama pull)"
+            print(f"[BENCH] {combo.id} pulada: {error}")
+            rows = [
+                TurnResult(combo=combo.id, sample=s.name, machine=machine, gpu=gpu,
+                           warmup=(i == 0), transcript="", wer=None, stt_s=None,
+                           first_token_s=None, first_audio_s=None, total_s=0.0,
+                           reply_pcm_bytes=0, error=error)
+                for i, s in enumerate(samples)
+            ]
+            append_csv(out_dir / "results.csv", rows, None)
+            all_rows.extend(rows)
+            continue
         providers = providers_factory(combo)
         moderation = moderation_for(combo, providers.llm_client)
         config = config_for(combo)

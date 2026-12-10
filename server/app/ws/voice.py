@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from pathlib import Path
 
@@ -142,7 +143,10 @@ def _record_wav(folder: Path, device_id: str, wav: bytes) -> Path | None:
     """
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        base = f"{device_id}_{time.strftime('%Y%m%d-%H%M%S')}"
+        # O device_id vem do token (o auto-pair não valida o formato): só letras,
+        # dígitos, `_` e `-` entram no nome, para nada ser gravado fora da pasta.
+        safe_id = re.sub(r"[^\w-]", "_", device_id)
+        base = f"{safe_id}_{time.strftime('%Y%m%d-%H%M%S')}"
         path = folder / f"{base}.wav"
         n = 0
         while path.exists():

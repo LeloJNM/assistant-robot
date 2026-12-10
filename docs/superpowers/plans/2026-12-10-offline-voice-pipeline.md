@@ -33,7 +33,7 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 
 | | |
 |---|---|
-| **Parte atual** | PARTE 4 **concluída** (aguardando revisão final e PR). Próxima: PARTE 5 |
+| **Parte atual** | PARTE 4 **concluída** (aguardando o merge do PR #4). Próxima: PARTE 5 |
 | **Última task concluída** | T15 (notebook do Kaggle) |
 | **Branch / PR** | PARTE 4: branch `feat/2.7-parte-4` (PR ainda não aberto). PARTE 3: PR #3 (mergeado). PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
@@ -394,7 +394,23 @@ A0/A1/A2/K1/K2. O `bench_report.py` junta os dois CSVs numa tabela por combinaç
 5. GPUs diferentes nos dois lados: a coluna `gpu` (nome do `nvidia-smi`) deixa isso visível no
    relatório.
 
-**Check-in com o usuário.**
+**Check-in com o usuário.** Resultado da PARTE 4: `pytest` do servidor com 213 passed (base: 189; 24
+testes novos: gravação dos WAVs, núcleo e CLI do bench, relatório e as falhas silenciosas da revisão).
+- **T15:** `bash -n setup.sh` OK; o notebook passa no `nbformat.validate`.
+- **Rodada real A0 no PC (smoke):** 4 WAVs; 1º áudio em 1,34 / 3,00 / 3,30 s depois do aquecimento;
+  pico de VRAM de 7792 MiB.
+- **Revisão final (subagente):** 0 Critical e 1 Important. Reclassifiquei 3 Minor como Important.
+  Os 4 foram corrigidos:
+  - uma falha do TTS, uma transcrição vazia ou um modelo ausente no Ollama (o Llama Guard é
+    fail-open) entravam no relatório como linhas sem erro;
+  - o `restart-stt` podia aceitar o `/health` do sidecar antigo;
+  - o `!` do notebook não parava o *Run All* quando um comando falhava;
+  - o `device_id` entrava sem sanitização no nome do WAV gravado.
+- **Falta (usuário):**
+  - gravar as ~20 falas com `.txt`;
+  - rodar o bench no PC (A0/A1/A2) e no Kaggle (depois do merge, porque o notebook clona a
+    `main`);
+  - juntar os resultados com o `bench_report`.
 
 ---
 

@@ -177,6 +177,9 @@ def test_stt_backend_le_o_health_do_sidecar():
 
 def _ollama_recorder(calls: list):
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":  # /api/tags: todos os modelos "baixados"
+            names = ["qwen3.5:4b", "qwen3.5:9b", "llama-guard3:1b", "x:99b"]
+            return httpx.Response(200, json={"models": [{"name": n} for n in names]})
         calls.append((request.url.path, _json.loads(request.content)))
         return httpx.Response(200, json={"done": True})
 
@@ -253,6 +256,8 @@ class _StubVram:
 
 def test_modelo_inexistente_vira_erro_e_a_proxima_combo_roda(tmp_path):
     def ollama(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "x:99b"}, {"name": "qwen3.5:4b"}]})
         if request.url.path.endswith("/chat/completions"):
             return httpx.Response(404, json={"error": {"message": "model 'x:99b' not found"}})
         return httpx.Response(200, json={"done": True})
@@ -281,3 +286,46 @@ def test_modelo_inexistente_vira_erro_e_a_proxima_combo_roda(tmp_path):
     assert [r.combo for r in rows] == ["BAD", "A0"]
     assert rows[0].error
     assert rows[1].error is None and rows[1].reply_pcm_bytes > 0
+
+
+# ================================================ revisão final: falhas silenciosas
+
+
+def test_tts_que_falha_vira_error():
+    client = FakeClient()
+
+    def boom(**kwargs):
+        raise RuntimeError("Kokoro fora do ar")
+
+    client.audio.speech.with_streaming_response.create = boom
+
+    r = _measure(client)
+
+    assert r.reply_pcm_bytes == 0
+    assert r.error and "áudio" in r.error
+
+
+def test_transcricao_vazia_vira_error():
+    r = _measure(FakeClient(transcript=""))
+
+    assert r.error and "vazia" in r.error
+
+
+def test_modelo_ausente_no_ollama_vira_erro_sem_rodar(tmp_path):
+    def ollama(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "qwen3.5:4b"}]})
+        return httpx.Response(200, json={"done": True})
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(ollama)) as http:
+            return await bl.run_bench(
+                [_combo("A0")], [_sample()], machine="pc", gpu="", out_dir=tmp_path,
+                http=http, llm_base_url="http://127.0.0.1:11434/v1",
+                providers_factory=_fake_providers, vram_sampler=lambda: _StubVram(None),
+            )
+
+    rows = asyncio.run(go())
+
+    assert len(rows) == 1
+    assert "llama-guard3:1b" in rows[0].error

@@ -81,3 +81,15 @@ def test_sem_pasta_nada_e_gravado(client, tmp_path, monkeypatch):
 
     assert list(tmp_path.rglob("*.wav")) == []
     assert client.engine.turns == 1
+
+
+def test_device_id_nao_escapa_da_pasta(tmp_path):
+    from app.ws.voice import _record_wav
+
+    rec = tmp_path / "rec"
+    path = _record_wav(rec, "../../fora\x00x", WAV)
+
+    assert path is not None
+    assert path.parent == rec
+    assert path.read_bytes() == WAV
+    assert list(tmp_path.glob("*.wav")) == []
