@@ -33,11 +33,11 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 
 | | |
 |---|---|
-| **Parte atual** | PARTE 4 em andamento (PARTE 3 mergeada no PR #3) |
-| **Última task concluída** | T14 (`bench_report.py`) |
+| **Parte atual** | PARTE 4 **concluída** (aguardando revisão final e PR). Próxima: PARTE 5 |
+| **Última task concluída** | T15 (notebook do Kaggle) |
 | **Branch / PR** | PARTE 4: branch `feat/2.7-parte-4` (PR ainda não aberto). PARTE 3: PR #3 (mergeado). PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
-| **Próximo passo** | T15 (notebook do Kaggle) |
+| **Próximo passo** | Check-in da PARTE 4 com o usuário (gravar as ~20 falas, rodar no PC e no Kaggle); depois PARTE 5 (T16) |
 | **Bloqueios do usuário** | Nenhum. Ver "Já disponível no PC" logo abaixo. |
 
 ### Já disponível no PC (levantado em 2026-12-10)
@@ -360,7 +360,7 @@ A0/A1/A2/K1/K2. O `bench_report.py` junta os dois CSVs numa tabela por combinaç
     de VRAM é o maior valor do grupo. O relatório sobre o CSV real da A0 saiu certo (n=3, 1º áudio
     mediano em 3,00 s).
 
-- [ ] **T15. Notebook do Kaggle**
+- [x] **T15. Notebook do Kaggle**
   - **Arquivos:** `server/scripts/kaggle/setup.sh`, `server/scripts/kaggle/bench_kaggle.ipynb` e
     `server/scripts/kaggle/README.md` (passo a passo: telefone verificado, Dataset privado com os
     WAVs, acelerador "GPU T4 x2", internet ligada).
@@ -377,6 +377,12 @@ A0/A1/A2/K1/K2. O `bench_report.py` junta os dois CSVs numa tabela por combinaç
     `/kaggle/working`.
   - **Check:** `bash -n setup.sh` e o notebook carrega como JSON válido (`nbformat`).
     **Usuário:** rodar no Kaggle e baixar o CSV.
+  - **Feito:** `bash -n setup.sh` OK; o notebook (12 células) passa no `nbformat.validate`
+    (nbformat 5.11.1, num venv descartável, fora do projeto). O `setup.sh` usa o `uv` para criar um
+    venv por serviço (servidor em 3.14, STT e Kokoro em 3.12) e `setsid nohup` para os serviços
+    sobreviverem ao fim da célula. `restart-stt <backend>` troca o STT. O `.gitattributes` força
+    LF nos `*.sh`. O notebook lê o `HF_TOKEN` dos Secrets, se existir. **Não rodado no Kaggle**
+    (depende da conta do usuário).
 
 **Review Focus da parte** (o que os testes não pegam):
 1. Um WAV que não está em 16 kHz mono 16-bit (gravado fora da ESP): o sidecar converte, mas a taxa
