@@ -20,8 +20,10 @@ from app.moderation.policy import ModerationPolicy, ModerationVerdict
 class FakeTranscriptions:
     def __init__(self, text: str, delay: float, usage=None):
         self._text, self._delay, self._usage = text, delay, usage
+        self.kwargs: dict | None = None  # kwargs da última chamada
 
     async def create(self, **kwargs):
+        self.kwargs = kwargs
         await asyncio.sleep(self._delay)
         return _Obj(text=self._text, usage=self._usage)
 
@@ -71,8 +73,10 @@ class FakeCompletions:
         self.called = False
         self.started_at: float | None = None   # quando a chamada ao LLM começou
         self.finished_at: float | None = None  # quando o stream se esgotou
+        self.kwargs: dict | None = None  # kwargs da última chamada
 
     async def create(self, **kwargs):
+        self.kwargs = kwargs
         self.called = True
         self.started_at = time.monotonic()
         return _FakeStream(self._tokens, self._delay, self._first_delay, self)
@@ -104,6 +108,7 @@ class FakeSpeech:
         self._delay = delay
         self.calls: list[str] = []
         self.call_times: list[float] = []  # quando cada frase entrou no TTS
+        self.kwargs: dict | None = None  # kwargs (sem `input`) da última chamada
 
     @property
     def with_streaming_response(self):
@@ -112,6 +117,7 @@ class FakeSpeech:
     def create(self, *, input: str, **kwargs):
         self.calls.append(input)
         self.call_times.append(time.monotonic())
+        self.kwargs = kwargs
         return _FakeSpeechResponse(self._pcm, self._delay)
 
 

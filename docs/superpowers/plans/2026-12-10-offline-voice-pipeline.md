@@ -34,9 +34,9 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 | | |
 |---|---|
 | **Parte atual** | PARTE 1 (em andamento) |
-| **Última task concluída** | T1 (resampler parametrizável) |
-| **Último commit** | `24d8794` (o commit da última task é o seguinte a este) |
-| **Próximo passo** | T2 |
+| **Última task concluída** | T2 (etapas com modelo explícito) |
+| **Último commit** | `9a27f69` (o commit da última task é o seguinte a este) |
+| **Próximo passo** | T3 |
 | **Bloqueios do usuário** | nenhum na PARTE 1 |
 
 ### Prompt para continuar numa sessão nova
@@ -88,7 +88,7 @@ ao do `discrete`.
     amostras e chunked igual ao single.
   - **Check:** pytest verde.
 
-- [ ] **T2. Funções de etapa com modelo explícito**
+- [x] **T2. Funções de etapa com modelo explícito**
   - **Arquivos:** `stt.py`, `llm.py`, `tts.py`.
   - `transcribe(..., model=None, language=None)`.
   - `stream_reply(..., model=None, extra_body=None)`.

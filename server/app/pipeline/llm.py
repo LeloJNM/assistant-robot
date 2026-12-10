@@ -29,7 +29,12 @@ def build_messages(
 
 
 async def stream_reply(
-    client: AsyncOpenAI, messages: list[dict[str, str]], usage_metadata: dict | None = None
+    client: AsyncOpenAI,
+    messages: list[dict[str, str]],
+    usage_metadata: dict | None = None,
+    *,
+    model: str | None = None,
+    extra_body: dict | None = None,
 ) -> AsyncIterator[str]:
     """Gera a resposta token a token.
 
@@ -37,14 +42,20 @@ async def stream_reply(
     preenche os tokens do turno para o resumo de custo (cost.py). O chunk que
     carrega o usage vem por último e traz `choices` vazio — daí a leitura do
     usage acontecer antes do `continue`.
+
+    `model`/`extra_body` (item 2.7): o engine local aponta o `client` para o
+    Ollama (`/v1`) e passa o modelo local; `extra_body` leva opções fora do
+    schema da OpenAI (ex.: desligar o "thinking" do Qwen3). `None` = OpenAI.
     """
     stream_args = {
-        "model": settings.llm_model,
+        "model": model or settings.llm_model,
         "messages": messages,
         "stream": True,
     }
     if usage_metadata is not None:
         stream_args["stream_options"] = {"include_usage": True}
+    if extra_body:
+        stream_args["extra_body"] = extra_body
 
     stream = await client.chat.completions.create(**stream_args)
     async for chunk in stream:
