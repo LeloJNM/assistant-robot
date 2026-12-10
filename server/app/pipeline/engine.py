@@ -116,7 +116,9 @@ def _local_providers_from_settings() -> Providers:
     def _client(base_url: str) -> AsyncOpenAI:
         # A api_key é obrigatória na construção do SDK mas ignorada pelos
         # serviços locais. Nunca é a chave da OpenAI.
-        return AsyncOpenAI(base_url=base_url, api_key="local")
+        # max_retries=0: em localhost um retry só repete a inferência que falhou
+        # (o SDK tenta 2x a mais por padrão, triplicando o turno com erro).
+        return AsyncOpenAI(base_url=base_url, api_key="local", max_retries=0)
 
     return Providers(
         stt_client=_client(settings.local_stt_base_url),

@@ -33,12 +33,34 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 
 | | |
 |---|---|
-| **Parte atual** | PARTE 1 **concluída** (aguardando check-in do usuário). Próxima: PARTE 2 |
-| **Última task concluída** | T5 (`LocalEngine` + config) |
-| **Branch / PR** | PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
+| **Parte atual** | PARTE 2 **concluída**, check de saída feito (aguardando merge do PR #2). Próxima: PARTE 3 |
+| **Última task concluída** | T8 (health check e aquecimento no startup) |
+| **Branch / PR** | PARTE 2: branch `feat/2.7-parte-2`, PR #2 (https://github.com/LeloJNM/assistant-robot/pull/2), aguardando merge do usuário. PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
-| **Próximo passo** | T6 (sidecar de STT) |
-| **Bloqueios do usuário** | Para a PARTE 2: instalar o Ollama e o Python 3.12 (`py -3.12`) e ter Docker Desktop com GPU **ou** aceitar o Kokoro-FastAPI nativo. A sessão da PARTE 2 confere antes de começar. |
+| **Próximo passo** | T9 (PWA) |
+| **Bloqueios do usuário** | Nenhum para começar a PARTE 2. Ver "Já disponível no PC" logo abaixo. |
+
+### Já disponível no PC (levantado em 2026-12-10)
+
+- **Ollama 0.40.3** rodando em `:11434`, com 4 modelos baixados:
+  - `gemma4:e2b` (4,6 GB);
+  - `qwen3.5:4b` (3,3 GB);
+  - `qwen3:4b` (2,5 GB);
+  - `llama-guard3:1b` (1,6 GB). Testado pelo `/v1/chat/completions`, respondeu `safe`.
+- O default `LOCAL_LLM_MODEL=gemma4:e4b` **não está baixado**. Use `qwen3.5:4b` ou
+  `gemma4:e2b` no `.env`, ou rode `ollama pull gemma4:e4b`.
+- **Cache do Hugging Face** (`~/.cache/huggingface/hub`), de uma tentativa anterior:
+  - `handy-computer/cohere-transcribe-2.0-nano-gguf`: `cohere-transcribe-2.0-nano-Q8_0.gguf`
+    (504 MB). É **GGUF**, não os pesos transformers, então a T6 precisa de um backend GGUF
+    (CrispASR ou similar) ou baixar `CohereLabs/cohere-transcribe-2.0-nano`;
+  - `hexgrad/Kokoro-82M`: `kokoro-v1_0.pth` mais as vozes `pf_dora`, `pm_alex` e `pm_santa`
+    (314 MB). Isso permite rodar o Kokoro **nativo**, com o pacote `kokoro` num venv 3.12, sem a
+    imagem Docker;
+  - `mobiuslabsgmbh/faster-whisper-large-v3-turbo` (1,6 GB): a linha de base do STT.
+- Python 3.12 (`py -3.12`) instalado, mas **sem pacotes** (nenhum torch, kokoro ou
+  faster-whisper). Não foi achado nenhum venv da tentativa anterior.
+- Docker Desktop instalado, ainda **sem a imagem do Kokoro**. A GPU dentro do Docker não foi
+  testada.
 
 ### Prompt para continuar numa sessão nova
 
@@ -158,7 +180,7 @@ ao do `discrete`.
 **Check de saída:** com Ollama, Kokoro e o sidecar no ar, um turno com
 `server/scripts/ws_voice_test_client.py` usando o engine `local` responde em áudio.
 
-- [ ] **T6. Sidecar de STT** em `server/sidecars/stt/`
+- [x] **T6. Sidecar de STT** em `server/sidecars/stt/`
   - **Arquivos:** `app.py` (FastAPI), `requirements.txt`, `README.md`. O venv `.venv-stt` usa
     Python 3.12 com torch CUDA.
   - **Endpoint:** `POST /v1/audio/transcriptions` (multipart `file`, `model`, `language`), que
@@ -171,19 +193,29 @@ ao do `discrete`.
   - O modelo carrega uma vez no startup e é aquecido com 1 s de silêncio.
   - **Teste:** pytest do sidecar com o backend mockado.
   - **Check do usuário:** transcrever um WAV de `server/scripts/output/`.
+  - **Feito:** 11 testes do sidecar passando no `.venv-stt` (backend falso). A instalação do
+    torch/transformers e a transcrição real ficam com o usuário (comandos no README do sidecar).
 
-- [ ] **T7. `docs/local-models-setup.md`**
+- [x] **T7. `docs/local-models-setup.md`**
   - `ollama pull` dos modelos: gemma4:e4b, qwen3.5:9b, qwen3:4b/8b, llama-guard3:1b.
   - `OLLAMA_KEEP_ALIVE`, para manter os modelos carregados.
   - Kokoro-FastAPI na GPU no Windows.
   - `curl` de conferência para cada serviço.
 
-- [ ] **T8. Health check e aquecimento no startup** (`main.py`)
+- [x] **T8. Health check e aquecimento no startup** (`main.py`)
   - Se o engine `local` estiver em uso, pingar os 3 serviços e logar claramente o que estiver
     fora do ar, sem derrubar o servidor.
   - Aquecer em background: 1 token do LLM e 1 frase curta no TTS.
 
-**Check-in com o usuário.**
+**Check-in com o usuário.** Resultado da PARTE 2 (código): `pytest` do servidor com 186 passed
+(base: 175; 11 testes novos: health check, aquecimento e retry dos clientes locais) e 14 testes do
+sidecar no `.venv-stt`.
+Smoke real: com o Ollama no ar, o boot apontou `ollama pull gemma4:e4b` e, com `qwen3.5:4b`,
+aqueceu o LLM em 7,5 s. **Check de saída (2026-12-10): passou.** Sidecar (Cohere Nano, fp16), Kokoro (Docker GPU) e
+Ollama (`qwen3.5:4b` + `llama-guard3:1b`) no ar; turnos `local` com `ws_voice_test_client.py`
+transcreveram certo ("Quanto é sete vezes oito?") e responderam em áudio. Primeiro áudio: 2,62 s
+no 1º turno após o boot e 2,19 s com tudo quente (STT 0,25 s, TTS 0,2 s por frase). Ainda acima da
+meta de 1,5 s da PARTE 6: o gargalo é o 1º token do LLM (1,1 a 1,7 s).
 
 ---
 
@@ -204,25 +236,126 @@ ao do `discrete`.
 
 ---
 
-# PARTE 4: benchmark
+# PARTE 4: benchmark PC × Kaggle
 
-- [ ] **T11. `server/scripts/bench_local.py`**
-  - **Entrada:** pasta com WAVs e um `.txt` de referência por WAV.
-  - **Métricas:**
-    - WER (`jiwer`);
-    - tempo do STT;
-    - tempo até o primeiro token;
-    - tempo até o primeiro áudio;
-    - pico de VRAM (`nvidia-smi`).
-  - **Saída:** CSV, mais os WAVs de resposta para a nota de qualidade da voz.
-  - **Depende do usuário:** ~20 WAVs reais gravados pela ESP e a rodada das combinações A1/A2
-    (spec §2.5).
+**Design:** `docs/superpowers/specs/2026-12-11-benchmark-pc-vs-kaggle-design.md` (aprovado em
+2026-12-11, opção B). Ele **substitui** a antiga T11 e a seção §2.5 do spec onde os dois divergirem.
+
+**Check de saída:** `bench_local.py` roda no PC com A0/A1/A2 sobre os WAVs reais e no Kaggle com
+A0/A1/A2/K1/K2. O `bench_report.py` junta os dois CSVs numa tabela por combinação × máquina.
+
+**Interfaces da parte** (todas em `server/scripts/bench_local.py`, a menos que dito o contrário):
+- `Sample(name: str, wav: bytes, reference: str | None)`; `load_samples(folder: Path) -> list[Sample]`
+  lê `*.wav` em ordem de nome; `NN.txt` ao lado vira `reference`, e sem ele fica `None`.
+- `Combo(id, stt_backend, llm_model, llm_extra_body: dict, moderation_model: str | None,
+  tts_voice, machines: list[str])`; `load_combos(path: Path) -> list[Combo]`.
+- `TurnResult(combo, sample, machine, gpu, warmup: bool, transcript, wer: float | None,
+  stt_s, first_token_s, first_audio_s, total_s, reply_pcm_bytes, error: str | None)`.
+- `wer(reference: str, hypothesis: str) -> float`: minúsculas, sem pontuação, `jiwer`.
+- `async measure_turn(providers, moderation, sample, config) -> TurnResult`: os tempos são
+  segundos desde o envio do WAV até, respectivamente, o evento `transcription`, o 1º `token`, o
+  1º `pcm` e o fim do `run_pipeline`.
+- Colunas do CSV = campos de `TurnResult`, nessa ordem, mais `vram_peak_mib` por combinação.
+
+- [ ] **T11. Gravar os WAVs da ESP**
+  - **Arquivo:** `server/app/ws/voice.py`, com a config nova `bench_record_dir: str = ""` em
+    `config.py` e `.env.example` (`BENCH_RECORD_DIR`).
+  - Com a pasta definida, cada WAV recebido é salvo como `<device_id>_<AAAAMMDD-HHMMSS>.wav` antes
+    do turno. Vazio (o padrão) não grava nada.
+  - **Teste:** `tests/test_ws_bench_record.py`, que confere que com a pasta definida o arquivo
+    aparece com os bytes recebidos, e sem ela nada é gravado.
+  - **Check:** pytest verde.
+  - **Usuário:** gravar ~20 falas (crianças e adultos) e escrever o `.txt` de cada uma.
+
+- [ ] **T12. Núcleo do `bench_local.py`**
+  - **Arquivos:** `server/scripts/bench_local.py`, `server/scripts/bench_combos.json` (as
+    combinações A0, A1, A2, K1 e K2 do design) e `jiwer` no `requirements.txt`.
+  - Implementa `load_samples`, `load_combos`, `wer` e `measure_turn` das Interfaces.
+    `measure_turn` usa `run_pipeline` com a `DeviceConfig` padrão.
+  - Com `moderation_model = None`, usa a `NoOpModerationPolicy`. Senão, usa
+    `LlamaGuardModerationPolicy`.
+  - **Teste:** `tests/test_bench_local.py`:
+    - `wer("Olá, robô!", "olá robô") == 0.0`;
+    - um WAV sem `.txt` dá `reference None` e `wer None`;
+    - com `FakeClient(stt_delay=0.05, llm_first_delay=0.05)`: `stt_s >= 0.05` e
+      `stt_s <= first_token_s <= first_audio_s <= total_s`;
+    - um turno com o `FakeClient` cujo STT levanta vira `TurnResult` com `error` preenchido, sem
+      exceção;
+    - `load_combos` lê o `bench_combos.json` real e acha os 5 ids.
+  - **Check:** pytest verde.
+
+- [ ] **T13. CLI do benchmark: máquinas, troca de modelo e VRAM**
+  - **Arquivo:** `server/scripts/bench_local.py` (`main()`). Uso:
+    `python -m server.scripts.bench_local --wavs DIR --machine pc|kaggle --out DIR [--combos ARQ]`.
+  - Roda só as combinações cuja `machines` contém `--machine` e cujo `stt_backend` é o que o
+    sidecar serve agora (`GET /health` → `backend`). As outras são puladas com log. Para comparar
+    Nano e 2B, o sidecar é reiniciado com outro `STT_BACKEND` e o script é rodado de novo.
+  - Entre combinações, descarrega os modelos da anterior no Ollama (`POST /api/generate` com
+    `{"model": m, "keep_alive": 0}` na raiz do `LOCAL_LLM_BASE_URL`).
+  - O 1º WAV de cada combinação é rodado com `warmup=True`.
+  - Grava `results.csv` (em modo append, para juntar as rodadas Nano e 2B) e
+    `replies/<combo>/<sample>.wav`.
+  - **VRAM:** `VramSampler` faz uma thread com `nvidia-smi --query-gpu=memory.used
+    --format=csv,noheader,nounits` a cada 0,5 s e guarda o pico da **soma** das GPUs.
+    `parse_nvidia_smi(text) -> int`.
+  - **Teste** (mesmo arquivo de teste):
+    - `parse_nvidia_smi("3180\n512\n") == 3692`;
+    - o filtro de combinações por máquina e backend (`select_combos(combos, machine, backend)`);
+    - o descarregamento manda `keep_alive: 0` para cada modelo da combinação anterior
+      (`httpx.MockTransport`);
+    - um modelo que não existe no Ollama (404) vira linhas com `error`, e a combinação seguinte
+      roda.
+  - **Check:** pytest verde. **Usuário + eu:** rodar no PC com A0 nos WAVs que existirem.
+
+- [ ] **T14. `bench_report.py`**
+  - **Arquivo:** `server/scripts/bench_report.py`.
+    `python -m server.scripts.bench_report results-pc.csv results-kaggle.csv > report.md`.
+  - Uma linha por (combinação, máquina), sem as linhas `warmup` nem as com `error`. Colunas:
+    - n;
+    - WER médio;
+    - mediana e p90 de `stt_s`, `first_token_s`, `first_audio_s` e `total_s`;
+    - pico de VRAM;
+    - número de erros.
+  - **Teste:** `tests/test_bench_report.py`, com dois CSVs sintéticos:
+    - a mediana de `[1, 2, 3, 10]` dá `2.5`;
+    - as linhas `warmup` e as com erro ficam fora das médias, mas os erros são contados.
+  - **Check:** pytest verde.
+
+- [ ] **T15. Notebook do Kaggle**
+  - **Arquivos:** `server/scripts/kaggle/setup.sh`, `server/scripts/kaggle/bench_kaggle.ipynb` e
+    `server/scripts/kaggle/README.md` (passo a passo: telefone verificado, Dataset privado com os
+    WAVs, acelerador "GPU T4 x2", internet ligada).
+  - O `setup.sh` (Linux do Kaggle):
+    - instala o Ollama (`install.sh` oficial) e o `espeak-ng` (apt);
+    - instala o Kokoro-FastAPI (clone + `pip install -e ".[gpu]"`) e o sidecar
+      (`requirements.txt` + `requirements-gpu.txt`);
+    - sobe o Ollama na GPU 0 e o STT e o Kokoro na GPU 1 (`CUDA_VISIBLE_DEVICES`), todos em
+      `127.0.0.1`;
+    - faz `ollama pull` dos modelos do `bench_combos.json` para `kaggle`;
+    - **falha alto** (`set -euo pipefail` e uma mensagem clara) sem GPU ou sem internet.
+  - O notebook clona o repo, roda o `setup.sh`, roda o bench com `cohere-nano`, reinicia o
+    sidecar com `cohere-2b`, roda de novo e deixa o `results.csv` e os `replies/` em
+    `/kaggle/working`.
+  - **Check:** `bash -n setup.sh` e o notebook carrega como JSON válido (`nbformat`).
+    **Usuário:** rodar no Kaggle e baixar o CSV.
+
+**Review Focus da parte** (o que os testes não pegam):
+1. Um WAV que não está em 16 kHz mono 16-bit (gravado fora da ESP): o sidecar converte, mas a taxa
+   do WAV entra no tempo do STT. O README do bench pede WAVs da ESP.
+2. No Kaggle, a primeira subida baixa vários GB: o tempo de setup não pode entrar nas medições.
+3. O `qwen3.5` sem `reasoning_effort: "none"` mudaria os tempos de forma silenciosa: o JSON de
+   combinações precisa levá-lo em todo Qwen3.5.
+4. Um serviço que cai no meio da rodada: as linhas devem sair com `error` e a rodada não deve parar.
+5. GPUs diferentes nos dois lados: a coluna `gpu` (nome do `nvidia-smi`) deixa isso visível no
+   relatório.
+
+**Check-in com o usuário.**
 
 ---
 
 # PARTE 5: mDNS (opcional, recomendado)
 
-- [ ] **T12. Descoberta do servidor por mDNS**
+- [ ] **T16. Descoberta do servidor por mDNS**
   - **Servidor:** anunciar `_robotvoice._tcp` com `zeroconf` (env `MDNS_ENABLED`).
   - **Firmware:**
     - com `serverUrl == "auto"` ou host `.local`, resolver com
@@ -271,3 +404,59 @@ ao do `discrete`.
   `pm_alex`...). Qualquer outra (ex.: `marin`) cai em `LOCAL_TTS_VOICE`.
 - 2026-12-10 (T5): `LOCAL_LLM_EXTRA_BODY` (JSON) repassa opções ao Ollama, por exemplo para
   desligar o "thinking" do Qwen3. Vale confirmar na PARTE 2 qual campo o Ollama aceita.
+- 2026-12-10 (T6): o sidecar tem **dois requirements**: `requirements.txt` (leve: FastAPI,
+  numpy, pytest; é o que os testes usam) e `requirements-gpu.txt` (transformers da `main`,
+  accelerate, faster-whisper). O torch CUDA vem do índice do PyTorch (`cu126`). Os testes rodam de
+  `server/sidecars/stt/` com `.venv-stt/Scripts/python.exe -m pytest -q` e não entram na suíte
+  do servidor.
+- 2026-12-10 (T6): o backend `cohere-*` usa os pesos do **transformers** (model card), não o
+  GGUF do cache: CrispASR não tem pacote Python e o transformers cobre nano e 2B com o mesmo
+  código. Custo: ~1 GB de download na primeira subida.
+- 2026-12-10 (T6): dtype padrão `float16` (env `STT_DTYPE`), não o bf16 dos pesos: a RTX 2070 é
+  Turing e não tem bf16 nativo.
+- 2026-12-10 (T6): o campo `model` do pedido é aceito e ignorado; o sidecar serve o backend
+  carregado no boot. As inferências passam por um lock (uma por vez na GPU).
+- 2026-12-10 (T7): **resolve a pendência da T5 sobre o thinking.** Testado no Ollama 0.40.3 pelo
+  `/v1/chat/completions`: `qwen3.5:4b` com `LOCAL_LLM_EXTRA_BODY={"reasoning_effort":"none"}`
+  responde direto; `gemma4:e2b` não pensa nem sem ele; no `qwen3:4b`, `reasoning_effort:"none"`
+  joga o raciocínio no `content` (seria falado) e `think:false`/`/no_think` são ignorados. O doc
+  recomenda `qwen3.5:*` para a família Qwen.
+- 2026-12-10 (T7): Kokoro pela imagem Docker GPU como opção principal (já traz o espeak-ng), e o
+  `start-gpu.ps1` nativo como alternativa.
+- 2026-12-10 (T8): "engine local em uso" = `VOICE_ENGINE=local` no `.env` **ou** algum device com
+  `voice_engine="local"` no store, lido no boot. Um device que troca para `local` depois do boot
+  não dispara o check (o 1º turno dele paga o aquecimento).
+- 2026-12-10 (T8): o check do Ollama vai além do ping: confere em `/v1/models` se o modelo do LLM
+  e o da moderação estão baixados e loga o `ollama pull` que falta. STT e TTS: `GET /health` na
+  raiz do `base_url`. Timeout de 2 s por serviço; tudo roda numa task cancelada no shutdown.
+- 2026-12-10 (T8): o aquecimento usa `stream_reply`/`stream_pcm16k` (o mesmo caminho do turno,
+  com `extra_body` e taxa do TTS) e só roda para o serviço que respondeu ao health check.
+- 2026-12-10 (revisão da PARTE 2): os clientes `AsyncOpenAI` do engine local agora usam
+  `max_retries=0`. Antes, um erro do sidecar (500) fazia o SDK repetir o pedido 2x, rodando 3
+  inferências na GPU antes do `error`. O sidecar devolve `{"text": ""}` para áudio com menos de
+  100 ms, o `STT_DTYPE` é validado (`float32` por padrão na CPU) e os comandos de conferência do
+  doc passaram a usar `Invoke-RestMethod` (o `curl.exe -d "{\"...\"}"` quebra o JSON no
+  PowerShell).
+- 2026-12-10 (check de saída da PARTE 2): três correções saíram da execução real:
+  - o transformers da `main` liga os "hub kernels" por padrão e baixa `liger-kernels` do Hub no
+    boot, que exige `triton` (inexistente no Windows): o sidecar caía. O `CohereBackend` passa
+    `use_kernels=False` (também mantém o boot offline);
+  - no Windows, o `httpx` com `localhost` leva ~2 s para conectar (tenta `::1` antes do IPv4).
+    Os defaults `LOCAL_*_BASE_URL` passaram a `127.0.0.1`. STT por turno: 1,35 s → 0,25 s;
+  - o Llama Guard é aquecido no boot junto com o LLM. Sem isso, o 1º turno pagava +5 s
+    (primeiro áudio: 7,2 s → 2,6 s).
+- 2026-12-10 (check de saída): **RAM do sistema é o recurso apertado, não a VRAM.** A VM do WSL
+  do Docker (Kokoro) ocupou 5,8 GB de 16 GB, e numa tentativa o Ollama falhou ao carregar o
+  `qwen3.5:4b` por falta de RAM fixada (passou na 2ª). A VRAM ficou em ~6 GB de 8 GB. Opções:
+  limitar o WSL no `.wslconfig` ou rodar o Kokoro nativo (`start-gpu.ps1`).
+- 2026-12-10 (check de saída): o `qwen3.5:4b` responde com emojis e markdown (`**56**`), que vão
+  para o TTS. Fica para a persona/sanitização do texto antes do TTS (fora da PARTE 2).
+- 2026-12-11: **Kokoro saiu do Docker no PC** (decisão do usuário): Kokoro-FastAPI nativo, venv
+  próprio em `~/Kokoro-FastAPI` (Python 3.12, torch 2.8.0+cu126), mesma API na `:8880`. Frase em
+  ~0,2 s; a RAM livre foi de 0,4 para 3,5 GB. O Docker continua sendo o caminho para a nuvem (imagem
+  baixada, container `kokoro` parado sem restart). Obs.: o Docker também roda containers de outro
+  projeto, que seguem ocupando RAM na VM do WSL.
+- 2026-12-11: **PARTE 4 replanejada** como benchmark PC × Kaggle (opção B, aprovada pelo usuário):
+  A0/A1/A2 nos dois lados e K1/K2 (Cohere 2B + LLM maior) só no Kaggle. O Kaggle **não** vira
+  servidor do robô (túnel desaconselhado pelos termos e contra a versão offline). Tasks T11–T15.
+  As antigas T11 e T12 (mDNS) foram renumeradas: o mDNS agora é a T16.
