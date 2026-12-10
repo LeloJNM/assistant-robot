@@ -33,9 +33,9 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 
 | | |
 |---|---|
-| **Parte atual** | PARTE 3 em andamento (PARTE 2 mergeada no PR #2) |
+| **Parte atual** | PARTE 3 **concluída** (aguardando merge do PR #3). Próxima: PARTE 4 |
 | **Última task concluída** | T10 (`Iniciar Robot Server (LAN).bat`) |
-| **Branch / PR** | PARTE 3: branch `feat/2.7-parte-3`, PR a abrir no fim da parte. PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
+| **Branch / PR** | PARTE 3: branch `feat/2.7-parte-3`, PR #3 (https://github.com/LeloJNM/assistant-robot/pull/3), aguardando merge do usuário. PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
 | **Próximo passo** | Check-in da PARTE 3 com o usuário; depois PARTE 4 (T11) |
 | **Bloqueios do usuário** | Nenhum. Ver "Já disponível no PC" logo abaixo. |
