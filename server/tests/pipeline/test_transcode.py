@@ -272,3 +272,48 @@ class TestResampleInput16kTo24k:
 
     def test_empty_input(self):
         assert resample_pcm16_to_24k(b"") == b""
+
+
+class TestStreamingResamplerTaxasParametrizaveis:
+    """Engine local (item 2.7): o TTS local pode não sair a 24 kHz (Piper sai a
+    22.05 kHz). As taxas do `StreamingResampler` passam a ser parâmetros, com os
+    defaults de `settings` preservando o comportamento do TTS da OpenAI."""
+
+    @staticmethod
+    def _sine(rate: int, duration_s: float = 1.0, freq_hz: float = 440.0) -> bytes:
+        n = int(rate * duration_s)
+        t = np.arange(n, dtype=np.float32) / rate
+        return _make_pcm16_bytes(20000 * np.sin(2 * np.pi * freq_hz * t))
+
+    def _run(self, pcm: bytes, chunk: int | None, **kw) -> bytes:
+        rs = StreamingResampler(**kw)
+        parts = []
+        step = chunk or len(pcm)
+        for i in range(0, len(pcm), step):
+            parts.append(rs.push(pcm[i : i + step]))
+        parts.append(rs.flush())
+        return b"".join(parts)
+
+    def test_22050_para_16000_proporcao_de_amostras(self):
+        pcm = self._sine(22050)
+        out = self._run(pcm, None, src_rate=22050, dst_rate=16000)
+        expected = 22050 * 16000 / 22050
+        assert abs(len(out) // 2 - expected) < 200
+
+    def test_22050_chunked_igual_ao_single(self):
+        pcm = self._sine(22050)
+        single = self._run(pcm, None, src_rate=22050, dst_rate=16000)
+        chunked = self._run(pcm, 4410 * 2 + 2, src_rate=22050, dst_rate=16000)
+        assert single == chunked
+
+    def test_taxas_iguais_viram_passthrough(self):
+        pcm = self._sine(16000, 0.1)
+        rs = StreamingResampler(src_rate=16000, dst_rate=16000)
+        assert rs.push(pcm) == pcm
+        assert rs.flush() == b""
+
+    def test_default_continua_24k_para_16k(self):
+        pcm = _sine_pcm24k(1.0)
+        assert self._run(pcm, None) == self._run(
+            pcm, None, src_rate=24000, dst_rate=16000
+        )
