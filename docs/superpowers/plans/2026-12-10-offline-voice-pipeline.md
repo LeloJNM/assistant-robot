@@ -33,12 +33,12 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 
 | | |
 |---|---|
-| **Parte atual** | PARTE 2 **concluída**, check de saída feito (aguardando merge do PR #2). Próxima: PARTE 3 |
-| **Última task concluída** | T8 (health check e aquecimento no startup) |
-| **Branch / PR** | PARTE 2: branch `feat/2.7-parte-2`, PR #2 (https://github.com/LeloJNM/assistant-robot/pull/2), aguardando merge do usuário. PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
+| **Parte atual** | PARTE 3 em andamento (PARTE 2 mergeada no PR #2) |
+| **Última task concluída** | T9 (PWA com engine `local` e vozes do Kokoro) |
+| **Branch / PR** | PARTE 3: branch `feat/2.7-parte-3`, PR a abrir no fim da parte. PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
-| **Próximo passo** | T9 (PWA) |
-| **Bloqueios do usuário** | Nenhum para começar a PARTE 2. Ver "Já disponível no PC" logo abaixo. |
+| **Próximo passo** | T10 (`Iniciar Robot Server (LAN).bat`) |
+| **Bloqueios do usuário** | Nenhum. Ver "Já disponível no PC" logo abaixo. |
 
 ### Já disponível no PC (levantado em 2026-12-10)
 
@@ -221,11 +221,15 @@ meta de 1,5 s da PARTE 6: o gargalo é o 1º token do LLM (1,1 a 1,7 s).
 
 # PARTE 3: PWA e LAN
 
-- [ ] **T9. PWA**
+- [x] **T9. PWA**
   - Opção `local` no select `voice-engine`.
   - Vozes por engine: para `local`, `pf_dora`, `pm_alex` e `pm_santa`.
   - O hint de vozes muda conforme o engine.
   - Seguir ui-consistency (adjusting → implementing → verifying).
+  - **Feito:** pytest 189 passed. Smoke no Edge headless (servidor numa porta de teste, store
+    temporário): trocar o engine troca a lista, o hint e o placeholder; salvar com `local` +
+    `pm_alex` grava e volta igual depois do reload; nenhum erro de JS. ui-consistency: o checker
+    calibrado achou a diferença plantada, e o check da página real não achou diferenças.
 - [ ] **T10. `Iniciar Robot Server (LAN).bat`**
   - Sobe o sidecar de STT, confere se o Ollama e o Kokoro estão no ar e sobe o uvicorn em
     `0.0.0.0:8000`.
@@ -456,6 +460,10 @@ A0/A1/A2/K1/K2. O `bench_report.py` junta os dois CSVs numa tabela por combinaç
   ~0,2 s; a RAM livre foi de 0,4 para 3,5 GB. O Docker continua sendo o caminho para a nuvem (imagem
   baixada, container `kokoro` parado sem restart). Obs.: o Docker também roda containers de outro
   projeto, que seguem ocupando RAM na VM do WSL.
+- 2026-12-11 (T9): a voz segue o catálogo do engine (`VOICES_BY_ENGINE` em `app.js`). Quando o
+  **usuário** troca o engine, uma voz fora do novo catálogo vira a 1ª dele (`marin` ↔ `pf_dora`).
+  Ao carregar ou salvar, uma voz salva fora do catálogo fica em “Outra…” e não é trocada (o
+  servidor já mapeia uma voz que não é do Kokoro para `LOCAL_TTS_VOICE`).
 - 2026-12-11: **PARTE 4 replanejada** como benchmark PC × Kaggle (opção B, aprovada pelo usuário):
   A0/A1/A2 nos dois lados e K1/K2 (Cohere 2B + LLM maior) só no Kaggle. O Kaggle **não** vira
   servidor do robô (túnel desaconselhado pelos termos e contra a versão offline). Tasks T11–T15.

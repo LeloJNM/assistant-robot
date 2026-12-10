@@ -7,10 +7,28 @@
 const TOKEN_KEY = "robot_admin_token";
 const THEME_KEY = "robot_theme"; // "light" | "dark" | ausente(=auto)
 const CUSTOM = "__custom__";
-// Vozes comuns do catálogo da OpenAI (o servidor aceita string livre; "Outra…" cobre novas).
-const COMMON_VOICES = ["marin", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"];
+// Vozes comuns de cada engine (o servidor aceita string livre; "Outra…" cobre novas).
+// discrete/realtime usam o catálogo da OpenAI. local usa o Kokoro no PC: o servidor
+// reconhece o padrão `^[a-z][fm]_nome$` (engine.py) e troca outra voz por LOCAL_TTS_VOICE.
+const OPENAI_VOICES = ["marin", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"];
+const VOICES_BY_ENGINE = {
+  discrete: OPENAI_VOICES,
+  realtime: OPENAI_VOICES,
+  local: ["pf_dora", "pm_alex", "pm_santa"],
+};
+// Hint e placeholder do campo de voz, por catálogo.
+const VOICE_TEXTS = {
+  openai: {
+    hint: "Vozes do catálogo da OpenAI. Use “Outra…” para uma voz nova.",
+    placeholder: "Nome da voz (catálogo OpenAI)",
+  },
+  local: {
+    hint: "Vozes do Kokoro (rodando no PC). Use “Outra…” para outra voz do Kokoro.",
+    placeholder: "Nome da voz (Kokoro, ex.: pf_dora)",
+  },
+};
 // Modelos realtime, espelhando a allowlist REALTIME_MODELS do servidor (config.py) —
-// como COMMON_VOICES espelha as vozes. Valor inválido é rejeitado no PUT (422).
+// como VOICES_BY_ENGINE espelha as vozes. Valor inválido é rejeitado no PUT (422).
 const REALTIME_MODELS = [
   { value: "gpt-realtime-2.1-mini", label: "Mini (rápido, mais barato)" },
   { value: "gpt-realtime-2.1", label: "Completo" },
@@ -316,10 +334,14 @@ function renderDevices(devices) {
 }
 
 // ── EDITOR ───────────────────────────────────────────────────────────────────
-function buildVoiceOptions() {
+function voicesFor(engine) {
+  return VOICES_BY_ENGINE[engine] || OPENAI_VOICES;
+}
+
+function buildVoiceOptions(engine) {
   const sel = $("voice-select");
   sel.textContent = "";
-  for (const v of COMMON_VOICES) {
+  for (const v of voicesFor(engine)) {
     const o = document.createElement("option");
     o.value = v; o.textContent = v;
     sel.appendChild(o);
@@ -332,7 +354,7 @@ function buildVoiceOptions() {
 function setVoiceFields(voice) {
   const sel = $("voice-select");
   const custom = $("voice-custom");
-  if (COMMON_VOICES.includes(voice)) {
+  if (voicesFor($("voice-engine").value).includes(voice)) {
     sel.value = voice;
     custom.hidden = true; custom.value = "";
   } else {
@@ -357,10 +379,30 @@ function buildRealtimeModelOptions() {
   }
 }
 
-// O campo "Modelo realtime" segue o mesmo padrão condicional do voice-custom:
-// só aparece quando o modo é Realtime (senão o modelo é ignorado pelo servidor).
+// Campos que dependem do modo de voz:
+// - "Modelo realtime" segue o mesmo padrão condicional do voice-custom: só aparece
+//   quando o modo é Realtime (senão o modelo é ignorado pelo servidor);
+// - a lista de vozes, o hint e o placeholder seguem o catálogo do engine.
+// Preserva a voz digitada/selecionada; quem decide trocá-la é onVoiceEngineChange.
 function updateVoiceEngineFields() {
-  $("realtime-model-field").hidden = $("voice-engine").value !== "realtime";
+  const engine = $("voice-engine").value;
+  $("realtime-model-field").hidden = engine !== "realtime";
+  const voice = currentVoice();
+  buildVoiceOptions(engine);
+  setVoiceFields(voice);
+  const texts = engine === "local" ? VOICE_TEXTS.local : VOICE_TEXTS.openai;
+  $("voice-hint").textContent = texts.hint;
+  $("voice-custom").placeholder = texts.placeholder;
+}
+
+// Troca de modo pelo usuário: uma voz que não existe no catálogo do novo engine
+// (ex.: "marin" → local) vira a 1ª voz dele. Ao carregar/salvar não troca nada:
+// a voz salva fica em "Outra…", para não perder o dado.
+function onVoiceEngineChange() {
+  const engine = $("voice-engine").value;
+  const voice = currentVoice();
+  updateVoiceEngineFields();
+  if (!voicesFor(engine).includes(voice)) setVoiceFields(voicesFor(engine)[0]);
 }
 
 // Garante uma opção para um modelo fora do catálogo (não perde o dado carregado).
@@ -398,8 +440,6 @@ async function openEditor(id, online = false) {
     // Volume
     $("volume").value = cfg.volume;
     onVolumeInput();
-    // Voz
-    setVoiceFields(cfg.voice);
     // Moderação (se vier um valor fora do catálogo, adiciona pra não perder o dado)
     ensureModerationOption(cfg.moderation_level);
     $("moderation").value = cfg.moderation_level;
@@ -408,6 +448,8 @@ async function openEditor(id, online = false) {
     ensureRealtimeModelOption(cfg.realtime_model);
     $("realtime-model").value = cfg.realtime_model || REALTIME_MODELS[0].value;
     updateVoiceEngineFields();
+    // Voz (depois do modo: o catálogo de vozes depende do engine)
+    setVoiceFields(cfg.voice);
     // Persona
     $("persona").value = cfg.persona || "";
     updatePersonaCount();
@@ -491,13 +533,13 @@ async function onSave(e) {
     loadedConfig = merged; // reidrata o snapshot com o que o servidor mesclou
     // reflete o estado salvo (ex.: voz normalizada) de volta no form
     $("volume").value = merged.volume; onVolumeInput();
-    setVoiceFields(merged.voice);
     ensureModerationOption(merged.moderation_level);
     $("moderation").value = merged.moderation_level;
     $("voice-engine").value = merged.voice_engine || "discrete";
     ensureRealtimeModelOption(merged.realtime_model);
     $("realtime-model").value = merged.realtime_model || REALTIME_MODELS[0].value;
     updateVoiceEngineFields();
+    setVoiceFields(merged.voice);
     $("persona").value = merged.persona || ""; updatePersonaCount();
     // Estado de aplicação no robô (design 2026-07-21).
     if (resp.apply_status === "applied") {
@@ -535,10 +577,10 @@ function wire() {
     if ($("voice-select").value === CUSTOM) { custom.hidden = false; custom.focus(); }
     else { custom.hidden = true; }
   });
-  $("voice-engine").addEventListener("change", updateVoiceEngineFields);
+  $("voice-engine").addEventListener("change", onVoiceEngineChange);
   $("persona").addEventListener("input", updatePersonaCount);
   $("config-form").addEventListener("submit", onSave);
-  buildVoiceOptions();
+  buildVoiceOptions($("voice-engine").value);
   buildRealtimeModelOptions();
 }
 
