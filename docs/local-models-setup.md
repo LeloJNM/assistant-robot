@@ -205,8 +205,9 @@ Na ESP, ponha esse endereço como URL do servidor no portal de configuração. O
 `http://<ip>:8000/app`. Se aparecerem dois endereços (uma VPN como o Radmin também tem gateway),
 use o da rede Wi-Fi, normalmente `192.168.x.x`.
 
-**Firewall (uma vez, num terminal de administrador).** Sem isso, a ESP e o celular não alcançam a
-porta 8000:
+**Firewall (uma vez em cada PC que for servidor, num terminal de administrador).** Sem isso, a
+ESP e o celular não alcançam a porta 8000. A regra fica no Windows daquele PC: num PC novo, ou
+depois de reinstalar o Windows, rode de novo:
 
 ```powershell
 netsh advfirewall firewall add rule name="Robot Server 8000" dir=in action=allow protocol=TCP localport=8000 profile=private
