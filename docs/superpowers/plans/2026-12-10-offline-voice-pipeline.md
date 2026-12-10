@@ -34,10 +34,10 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 | | |
 |---|---|
 | **Parte atual** | PARTE 4 em andamento (PARTE 3 mergeada no PR #3) |
-| **Última task concluída** | T11 (gravar os WAVs da ESP) |
+| **Última task concluída** | T12 (núcleo do `bench_local.py`) |
 | **Branch / PR** | PARTE 4: branch `feat/2.7-parte-4` (PR ainda não aberto). PARTE 3: PR #3 (mergeado). PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
-| **Próximo passo** | T12 (núcleo do `bench_local.py`) |
+| **Próximo passo** | T13 (CLI do benchmark) |
 | **Bloqueios do usuário** | Nenhum. Ver "Já disponível no PC" logo abaixo. |
 
 ### Já disponível no PC (levantado em 2026-12-10)
@@ -291,7 +291,7 @@ A0/A1/A2/K1/K2. O `bench_report.py` junta os dois CSVs numa tabela por combinaç
   - **Feito:** 3 testes novos (grava os bytes, não sobrescreve no mesmo segundo, vazio não grava).
     Dois turnos no mesmo segundo ganham o sufixo `-1`, `-2`...; uma falha de disco só vira log.
 
-- [ ] **T12. Núcleo do `bench_local.py`**
+- [x] **T12. Núcleo do `bench_local.py`**
   - **Arquivos:** `server/scripts/bench_local.py`, `server/scripts/bench_combos.json` (as
     combinações A0, A1, A2, K1 e K2 do design) e `jiwer` no `requirements.txt`.
   - Implementa `load_samples`, `load_combos`, `wer` e `measure_turn` das Interfaces.
@@ -307,6 +307,11 @@ A0/A1/A2/K1/K2. O `bench_report.py` junta os dois CSVs numa tabela por combinaç
       exceção;
     - `load_combos` lê o `bench_combos.json` real e acha os 5 ids.
   - **Check:** pytest verde.
+  - **Feito:** 8 testes novos. `measure_turn` recebe a `DeviceConfig` e, por keyword, `combo`,
+    `machine`, `gpu`, `warmup` e `pcm_sink` (onde o PCM da resposta é acumulado para a T13). O
+    script põe `server/` no `sys.path` e importa `app.*`, para rodar tanto da raiz quanto de
+    `server/`. **K2 = `qwen3.5:27b`**: o Ollama tem as tags 4b, 9b, 27b e 35b (não há 14b); o
+    27b em Q4 passa um pouco de 16 GB (ver T15).
 
 - [ ] **T13. CLI do benchmark: máquinas, troca de modelo e VRAM**
   - **Arquivo:** `server/scripts/bench_local.py` (`main()`). Uso:
