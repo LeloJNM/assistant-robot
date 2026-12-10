@@ -152,3 +152,35 @@ def test_dtype_padrao_float16_na_gpu_e_float32_na_cpu():
 def test_dtype_invalido_da_erro_claro():
     with pytest.raises(ValueError, match="STT_DTYPE"):
         sidecar.resolve_dtype_name("cuda", "fp16")
+
+
+def test_cohere_nao_baixa_kernels_do_hub(monkeypatch):
+    """O transformers da `main` liga os "hub kernels" por padrão: no boot ele
+    baixa código do Hub (liger-kernels), que exige `triton` (inexistente no
+    Windows) e quebra a promessa offline. O backend precisa desligar isso."""
+    import sys
+    import types
+
+    seen: dict = {}
+
+    class _Model:
+        device, dtype = "cuda", "float16"
+
+        @classmethod
+        def from_pretrained(cls, model_id, **kw):
+            seen.update(kw)
+            return cls()
+
+        def eval(self):
+            return self
+
+    fake_tf = types.SimpleNamespace(
+        AutoModelForSpeechSeq2Seq=_Model,
+        AutoProcessor=types.SimpleNamespace(from_pretrained=lambda mid: object()),
+    )
+    fake_torch = types.SimpleNamespace(float16="float16", float32="float32", bfloat16="bfloat16")
+    monkeypatch.setitem(sys.modules, "transformers", fake_tf)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+
+    sidecar.CohereBackend("cohere-nano", "CohereLabs/cohere-transcribe-2.0-nano", "cuda")
+    assert seen.get("use_kernels") is False

@@ -192,3 +192,38 @@ def test_boot_dispara_o_startup_local_so_quando_em_uso(monkeypatch):
     with TestClient(main.app) as c:
         assert c.get("/health").status_code == 200
     assert len(calls) == 1 and isinstance(calls[0], LocalEngine)
+
+
+def test_local_startup_aquece_tambem_a_moderacao(monkeypatch):
+    """Sem isso, o 1º turno após o boot pagava +5 s carregando o Llama Guard
+    (medido no check de saída da PARTE 2)."""
+    from fakes import FakeModeration
+
+    class _Recorder(FakeModeration):
+        def __init__(self):
+            super().__init__()
+            self.levels: list[str] = []
+
+        async def check(self, text, level):
+            self.levels.append(level)
+            return await super().check(text, level)
+
+    _patch_settings(monkeypatch)
+    transport, _ = _transport()
+    mod = _Recorder()
+    engine = LocalEngine(providers=_providers(FakeClient()), moderation=mod)
+    asyncio.run(local_health.local_startup(engine, transport=transport))
+    assert len(mod.levels) == 1 and mod.levels[0] != "off"
+
+
+def test_moderacao_nao_e_aquecida_com_ollama_fora(monkeypatch):
+    from fakes import FakeModeration
+
+    class _Explode(FakeModeration):
+        async def check(self, text, level):
+            raise AssertionError("não devia aquecer a moderação")
+
+    _patch_settings(monkeypatch)
+    transport, _ = _transport(down={"ollama.test"})
+    engine = LocalEngine(providers=_providers(FakeClient()), moderation=_Explode())
+    asyncio.run(local_health.local_startup(engine, transport=transport))

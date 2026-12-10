@@ -33,11 +33,11 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 
 | | |
 |---|---|
-| **Parte atual** | PARTE 2 **código concluído** (aguardando check-in do usuário e o check de saída com os serviços no ar). Próxima: PARTE 3 |
+| **Parte atual** | PARTE 2 **concluída**, check de saída feito (aguardando merge do PR #2). Próxima: PARTE 3 |
 | **Última task concluída** | T8 (health check e aquecimento no startup) |
 | **Branch / PR** | PARTE 2: branch `feat/2.7-parte-2`, PR #2 (https://github.com/LeloJNM/assistant-robot/pull/2), aguardando merge do usuário. PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
-| **Próximo passo** | Usuário: instalar o sidecar e o Kokoro e rodar o check de saída da PARTE 2. Depois, T9 (PWA) |
+| **Próximo passo** | T9 (PWA) |
 | **Bloqueios do usuário** | Nenhum para começar a PARTE 2. Ver "Já disponível no PC" logo abaixo. |
 
 ### Já disponível no PC (levantado em 2026-12-10)
@@ -211,8 +211,11 @@ ao do `discrete`.
 (base: 175; 11 testes novos: health check, aquecimento e retry dos clientes locais) e 14 testes do
 sidecar no `.venv-stt`.
 Smoke real: com o Ollama no ar, o boot apontou `ollama pull gemma4:e4b` e, com `qwen3.5:4b`,
-aqueceu o LLM em 7,5 s. **Pendente (usuário):** instalar o torch/transformers do sidecar e o
-Kokoro, e rodar o check de saída (turno `local` com `ws_voice_test_client.py`).
+aqueceu o LLM em 7,5 s. **Check de saída (2026-12-10): passou.** Sidecar (Cohere Nano, fp16), Kokoro (Docker GPU) e
+Ollama (`qwen3.5:4b` + `llama-guard3:1b`) no ar; turnos `local` com `ws_voice_test_client.py`
+transcreveram certo ("Quanto é sete vezes oito?") e responderam em áudio. Primeiro áudio: 2,62 s
+no 1º turno após o boot e 2,19 s com tudo quente (STT 0,25 s, TTS 0,2 s por frase). Ainda acima da
+meta de 1,5 s da PARTE 6: o gargalo é o 1º token do LLM (1,1 a 1,7 s).
 
 ---
 
@@ -333,3 +336,17 @@ Kokoro, e rodar o check de saída (turno `local` com `ws_voice_test_client.py`).
   100 ms, o `STT_DTYPE` é validado (`float32` por padrão na CPU) e os comandos de conferência do
   doc passaram a usar `Invoke-RestMethod` (o `curl.exe -d "{\"...\"}"` quebra o JSON no
   PowerShell).
+- 2026-12-10 (check de saída da PARTE 2): três correções saíram da execução real:
+  - o transformers da `main` liga os "hub kernels" por padrão e baixa `liger-kernels` do Hub no
+    boot, que exige `triton` (inexistente no Windows): o sidecar caía. O `CohereBackend` passa
+    `use_kernels=False` (também mantém o boot offline);
+  - no Windows, o `httpx` com `localhost` leva ~2 s para conectar (tenta `::1` antes do IPv4).
+    Os defaults `LOCAL_*_BASE_URL` passaram a `127.0.0.1`. STT por turno: 1,35 s → 0,25 s;
+  - o Llama Guard é aquecido no boot junto com o LLM. Sem isso, o 1º turno pagava +5 s
+    (primeiro áudio: 7,2 s → 2,6 s).
+- 2026-12-10 (check de saída): **RAM do sistema é o recurso apertado, não a VRAM.** A VM do WSL
+  do Docker (Kokoro) ocupou 5,8 GB de 16 GB, e numa tentativa o Ollama falhou ao carregar o
+  `qwen3.5:4b` por falta de RAM fixada (passou na 2ª). A VRAM ficou em ~6 GB de 8 GB. Opções:
+  limitar o WSL no `.wslconfig` ou rodar o Kokoro nativo (`start-gpu.ps1`).
+- 2026-12-10 (check de saída): o `qwen3.5:4b` responde com emojis e markdown (`**56**`), que vão
+  para o TTS. Fica para a persona/sanitização do texto antes do TTS (fora da PARTE 2).

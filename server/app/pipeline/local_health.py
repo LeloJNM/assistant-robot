@@ -5,7 +5,7 @@ engine `local`. Nunca derruba o servidor: um serviço fora do ar vira uma linha
 clara no log, e o turno que cair nele sai como `error` + `done`, como hoje.
 
 O aquecimento paga no boot o que a 1ª requisição pagaria: o Ollama carregar o
-modelo na VRAM e o Kokoro inicializar o pipeline de voz.
+LLM e o Llama Guard na VRAM e o Kokoro inicializar o pipeline de voz.
 """
 from __future__ import annotations
 
@@ -116,6 +116,12 @@ async def local_startup(engine, *, transport: httpx.AsyncBaseTransport | None = 
             print(f"[LOCAL] aquecimento do {stage} falhou: {e!r}")
         else:
             print(f"[LOCAL] {stage} aquecido em {time.monotonic() - t0:.1f} s")
+        if stage == "LLM":
+            # O Llama Guard mora no mesmo Ollama. Sem aquecer, o 1º turno pagava
+            # ~5 s carregando ele. `check` já é fail-open (não levanta).
+            t0 = time.monotonic()
+            await engine.moderation.check("Oi.", "standard")
+            print(f"[LOCAL] moderação aquecida em {time.monotonic() - t0:.1f} s")
 
 
 async def local_engine_in_use(store: DeviceStore) -> bool:

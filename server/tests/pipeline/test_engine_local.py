@@ -159,3 +159,14 @@ def test_clientes_locais_nao_refazem_pedido():
                 await c.close()
 
         asyncio.run(close())
+
+
+def test_urls_locais_padrao_usam_ipv4_e_nao_localhost():
+    """No Windows, o httpx com `localhost` tenta `::1` antes e leva ~2 s para
+    cair no IPv4 (o sidecar e o Ollama só escutam em 127.0.0.1). Medido no
+    check de saída da PARTE 2: o STT levava 1,35 s por turno em vez de 0,23 s."""
+    from app.config import Settings
+
+    fields = Settings.model_fields
+    for name in ("local_stt_base_url", "local_llm_base_url", "local_tts_base_url"):
+        assert fields[name].default.startswith("http://127.0.0.1:"), name

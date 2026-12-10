@@ -71,7 +71,13 @@ class CohereBackend:
         self.processor = AutoProcessor.from_pretrained(model_id)
         dtype = getattr(torch, resolve_dtype_name(device, os.environ.get("STT_DTYPE")))
         self.model = AutoModelForSpeechSeq2Seq.from_pretrained(
-            model_id, device_map=device, dtype=dtype
+            model_id,
+            device_map=device,
+            dtype=dtype,
+            # O transformers da `main` liga os "hub kernels" por padrão: baixa
+            # código do Hub no boot (liger-kernels), que exige `triton`, que
+            # não existe no Windows. Offline, o código fica no venv.
+            use_kernels=False,
         )
         self.model.eval()
         self._torch = torch

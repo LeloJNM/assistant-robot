@@ -5,11 +5,14 @@ usa. Nenhum deles chama IA de terceiros.
 
 | Serviço | Endereço | Usado para | Variáveis no `server/.env` |
 |---|---|---|---|
-| Ollama | `http://localhost:11434/v1` | LLM e moderação (Llama Guard) | `LOCAL_LLM_BASE_URL`, `LOCAL_LLM_MODEL`, `LOCAL_LLM_EXTRA_BODY`, `LOCAL_MODERATION_MODEL` |
-| Kokoro-FastAPI | `http://localhost:8880/v1` | TTS (`/v1/audio/speech`, PCM 24 kHz) | `LOCAL_TTS_BASE_URL`, `LOCAL_TTS_MODEL=kokoro`, `LOCAL_TTS_VOICE`, `LOCAL_TTS_SAMPLE_RATE=24000` |
-| Sidecar de STT | `http://localhost:8001/v1` | STT (`/v1/audio/transcriptions`) | `LOCAL_STT_BASE_URL`, `LOCAL_STT_MODEL`, `LOCAL_STT_LANGUAGE=pt` |
+| Ollama | `http://127.0.0.1:11434/v1` | LLM e moderação (Llama Guard) | `LOCAL_LLM_BASE_URL`, `LOCAL_LLM_MODEL`, `LOCAL_LLM_EXTRA_BODY`, `LOCAL_MODERATION_MODEL` |
+| Kokoro-FastAPI | `http://127.0.0.1:8880/v1` | TTS (`/v1/audio/speech`, PCM 24 kHz) | `LOCAL_TTS_BASE_URL`, `LOCAL_TTS_MODEL=kokoro`, `LOCAL_TTS_VOICE`, `LOCAL_TTS_SAMPLE_RATE=24000` |
+| Sidecar de STT | `http://127.0.0.1:8001/v1` | STT (`/v1/audio/transcriptions`) | `LOCAL_STT_BASE_URL`, `LOCAL_STT_MODEL`, `LOCAL_STT_LANGUAGE=pt` |
 
 Nada aqui precisa de terminal de administrador.
+
+> Use `127.0.0.1`, não `localhost`, nas URLs do `.env`. No Windows, o cliente HTTP do servidor tenta
+> o IPv6 (`::1`) primeiro e leva ~2 s para cair no IPv4 (medido no check de saída da PARTE 2).
 
 ---
 

@@ -1,7 +1,7 @@
 # Sidecar de STT local (item 2.7)
 
 Serviço HTTP em `localhost:8001` que imita a API de transcrição da OpenAI. O engine
-`local` do servidor aponta `LOCAL_STT_BASE_URL=http://localhost:8001/v1` para ele.
+`local` do servidor aponta `LOCAL_STT_BASE_URL=http://127.0.0.1:8001/v1` para ele.
 
 | Rota | O que faz |
 |---|---|
