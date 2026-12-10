@@ -4,6 +4,10 @@ Expõe `run_pipeline(...)` como um gerador assíncrono de *eventos* — o handle
 WebSocket os traduz em mensagens (TEXT JSON ou BINARY PCM) para o ESP. Assim o
 orquestrador não conhece o transporte, e os pontos de extensão (ContextProvider,
 ModerationPolicy) entram por injeção de dependência.
+
+Desde o item 2.7 os clients e modelos de cada etapa também são injetados, via
+`Providers` (providers.py). O engine discreto usa `Providers.openai(client)` e o
+engine local usa serviços em localhost.
 """
 from __future__ import annotations
 
@@ -11,13 +15,12 @@ import asyncio
 import time
 from collections.abc import AsyncIterator
 
-from openai import AsyncOpenAI
-
 from ..config import settings
 from ..context.provider import ContextProvider
 from ..models import DeviceConfig
 from ..moderation.policy import ModerationPolicy, ModerationVerdict
 from .llm import build_messages, stream_reply
+from .providers import Providers
 from .sentences import SentenceAccumulator
 from .stt import transcribe
 from .tts import stream_pcm16k
@@ -44,7 +47,7 @@ def _remember(history: list[dict[str, str]], user_text: str, reply: str) -> None
 
 
 async def _speak(
-    client: AsyncOpenAI, text: str, voice: str, tts_tracker: dict | None = None
+    providers: Providers, text: str, voice: str, tts_tracker: dict | None = None
 ) -> AsyncIterator[dict]:
     """Emite tts_start → frames PCM16 16 kHz → tts_done para uma frase.
 
@@ -61,7 +64,13 @@ async def _speak(
     first_audio = True
     total_bytes = 0
     try:
-        async for pcm_chunk in stream_pcm16k(client, text, voice):
+        async for pcm_chunk in stream_pcm16k(
+            providers.tts_client,
+            text,
+            providers.resolve_voice(voice),
+            model=providers.tts_model,
+            src_rate=providers.tts_rate,
+        ):
             if first_audio:
                 print(
                     f"[TIMING] TTS first audio ({len(text)} chars): "
@@ -85,7 +94,7 @@ async def _speak(
 
 
 async def run_pipeline(
-    client: AsyncOpenAI,
+    providers: Providers,
     device_id: str,
     wav_bytes: bytes,
     config: DeviceConfig,
@@ -102,6 +111,9 @@ async def run_pipeline(
 
     def _log_costs() -> None:
         """Resumo de custo do turno — chamado em todas as saídas do pipeline."""
+        if not providers.log_costs:
+            print("[CUSTO] custo zero (engine local, sem APIs pagas)")
+            return
         log_cost_summary(
             stt_model=settings.stt_model,
             llm_model=settings.llm_model,
@@ -118,7 +130,13 @@ async def run_pipeline(
     yield _text("status", text="transcrevendo...")
     t0 = time.monotonic()
     try:
-        user_text = await transcribe(client, wav_bytes, stt_tracker)
+        user_text = await transcribe(
+            providers.stt_client,
+            wav_bytes,
+            stt_tracker,
+            model=providers.stt_model,
+            language=providers.stt_language,
+        )
     except Exception as exc:
         print(f"[STT] failed: {exc}")
         yield _text("error", text="Falha na transcrição")
@@ -192,7 +210,13 @@ async def run_pipeline(
             nonlocal blocked
             first_token_at: float | None = None
             first_sentence_at: float | None = None
-            stream = stream_reply(client, messages, llm_tracker)
+            stream = stream_reply(
+                providers.llm_client,
+                messages,
+                llm_tracker,
+                model=providers.llm_model,
+                extra_body=providers.llm_extra_body,
+            )
             try:
                 async for token in stream:
                     if first_token_at is None:
@@ -238,7 +262,9 @@ async def run_pipeline(
                     sentence = await sentence_q.get()
                     if sentence is None:
                         return
-                    async for ev in _speak(client, sentence, config.voice, tts_tracker):
+                    async for ev in _speak(
+                        providers, sentence, config.voice, tts_tracker
+                    ):
                         await event_q.put(ev)
             finally:
                 await event_q.put(None)  # fim da produção de eventos
@@ -262,7 +288,7 @@ async def run_pipeline(
         if blocked:
             print(f"[MOD] blocked: {verdict.reason}")
             refusal = moderation.refusal_message(config.moderation_level)
-            async for ev in _speak(client, refusal, config.voice, tts_tracker):
+            async for ev in _speak(providers, refusal, config.voice, tts_tracker):
                 yield ev
             _remember(history, user_text, refusal)
             _log_costs()  # bloqueado ainda gastou STT, LLM parcial e o TTS da recusa

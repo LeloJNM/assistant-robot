@@ -34,9 +34,9 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 | | |
 |---|---|
 | **Parte atual** | PARTE 1 (em andamento) |
-| **Última task concluída** | T2 (etapas com modelo explícito) |
-| **Último commit** | `9a27f69` (o commit da última task é o seguinte a este) |
-| **Próximo passo** | T3 |
+| **Última task concluída** | T3 (container Providers) |
+| **Último commit** | `d1f428e` (o commit da última task é o seguinte a este) |
+| **Próximo passo** | T4 |
 | **Bloqueios do usuário** | nenhum na PARTE 1 |
 
 ### Prompt para continuar numa sessão nova
@@ -98,7 +98,7 @@ ao do `discrete`.
     chamada.
   - **Check:** pytest verde.
 
-- [ ] **T3. Container `Providers` + orquestrador**
+- [x] **T3. Container `Providers` + orquestrador**
   - **Novo arquivo:** `server/app/pipeline/providers.py`, com a dataclass `Providers`:
     - `stt_client`, `stt_model`, `stt_language`;
     - `llm_client`, `llm_model`, `llm_extra_body`;

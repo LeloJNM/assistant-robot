@@ -23,6 +23,7 @@ from ..context.provider import ContextProvider
 from ..models import DeviceConfig
 from ..moderation.policy import ModerationPolicy
 from .orchestrator import run_pipeline
+from .providers import Providers
 from .realtime import RealtimeEngine
 
 
@@ -77,7 +78,7 @@ class DiscretePipelineEngine:
         history: list[dict[str, str]],
     ) -> AsyncIterator[dict]:
         inner = run_pipeline(
-            client,
+            Providers.openai(client),
             device_id,
             wav_bytes,
             config,

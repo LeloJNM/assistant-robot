@@ -47,6 +47,7 @@ from ..models import DeviceConfig
 from ..moderation.policy import ModerationPolicy, ModerationVerdict
 from .cost import log_realtime_cost_summary
 from .orchestrator import _PCM_CHUNK_BYTES, _pcm, _remember, _speak, _text
+from .providers import Providers
 from .transcode import StreamingResampler, resample_pcm16_to_24k
 
 # Formato de áudio da Realtime API: PCM16 mono 24 kHz é o ÚNICO suportado
@@ -547,7 +548,7 @@ class RealtimeEngine:
                 pending.clear()
                 print(f"[MOD] blocked: {verdict.reason if verdict else ''}")
                 refusal = moderation.refusal_message(config.moderation_level)
-                async for ev in _speak(client, refusal, config.voice):
+                async for ev in _speak(Providers.openai(client), refusal, config.voice):
                     yield ev
                 # Memória: o turno bloqueado não pode deixar o áudio poluir o
                 # contexto — apaga os itens de áudio e guarda só o texto
