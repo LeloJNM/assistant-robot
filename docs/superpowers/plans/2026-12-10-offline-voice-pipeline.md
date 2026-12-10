@@ -34,10 +34,10 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 | | |
 |---|---|
 | **Parte atual** | PARTE 4 em andamento (PARTE 3 mergeada no PR #3) |
-| **Última task concluída** | T13 (CLI do benchmark) |
+| **Última task concluída** | T14 (`bench_report.py`) |
 | **Branch / PR** | PARTE 4: branch `feat/2.7-parte-4` (PR ainda não aberto). PARTE 3: PR #3 (mergeado). PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
-| **Próximo passo** | T14 (`bench_report.py`) |
+| **Próximo passo** | T15 (notebook do Kaggle) |
 | **Bloqueios do usuário** | Nenhum. Ver "Já disponível no PC" logo abaixo. |
 
 ### Já disponível no PC (levantado em 2026-12-10)
@@ -343,7 +343,7 @@ A0/A1/A2/K1/K2. O `bench_report.py` junta os dois CSVs numa tabela por combinaç
     em 0,83 a 1,43 s. Pico de VRAM: 7792 MiB (de 8192). O CSV e os `replies/` saíram certos. A rodada
     para valer espera as ~20 falas gravadas com a T11.
 
-- [ ] **T14. `bench_report.py`**
+- [x] **T14. `bench_report.py`**
   - **Arquivo:** `server/scripts/bench_report.py`.
     `python -m server.scripts.bench_report results-pc.csv results-kaggle.csv > report.md`.
   - Uma linha por (combinação, máquina), sem as linhas `warmup` nem as com `error`. Colunas:
@@ -356,6 +356,9 @@ A0/A1/A2/K1/K2. O `bench_report.py` junta os dois CSVs numa tabela por combinaç
     - a mediana de `[1, 2, 3, 10]` dá `2.5`;
     - as linhas `warmup` e as com erro ficam fora das médias, mas os erros são contados.
   - **Check:** pytest verde.
+  - **Feito:** 3 testes novos. O p90 usa interpolação linear (o mesmo do `numpy.percentile`). O pico
+    de VRAM é o maior valor do grupo. O relatório sobre o CSV real da A0 saiu certo (n=3, 1º áudio
+    mediano em 3,00 s).
 
 - [ ] **T15. Notebook do Kaggle**
   - **Arquivos:** `server/scripts/kaggle/setup.sh`, `server/scripts/kaggle/bench_kaggle.ipynb` e
