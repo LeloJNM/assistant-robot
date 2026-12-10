@@ -35,6 +35,7 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 |---|---|
 | **Parte atual** | PARTE 1 **concluída** (aguardando check-in do usuário). Próxima: PARTE 2 |
 | **Última task concluída** | T5 (`LocalEngine` + config) |
+| **Branch / PR** | `feat/2.7-offline-voice`: PR #1 (draft), https://github.com/LeloJNM/assistant-robot/pull/1. Trabalhar **nesta branch** e dar push ao fim de cada parte. Ao concluir uma parte, marcar a caixa dela na descrição do PR. |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
 | **Próximo passo** | T6 (sidecar de STT) |
 | **Bloqueios do usuário** | Para a PARTE 2: instalar o Ollama e o Python 3.12 (`py -3.12`) e ter Docker Desktop com GPU **ou** aceitar o Kokoro-FastAPI nativo. A sessão da PARTE 2 confere antes de começar. |
@@ -66,6 +67,8 @@ Fluxo:
 - TDD: escrever o teste que falha, implementar, ver passar.
 - Um commit por task (Conventional Commits, PT-BR), com o trailer
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Git: antes de começar, `git switch feat/2.7-offline-voice && git pull`. Fazer push ao fim de
+  cada PARTE (o PR #1 acompanha). **Não fazer merge**: isso fica com o usuário.
 - Firmware: `arduino-cli compile --clean --fqbn esp32:esp32:esp32s3:PSRAM=opi,PartitionScheme=huge_app,CDCOnBoot=cdc robot_voice_assistant_v5`.
 - **Nunca** executar comandos de admin (firewall, instalação de serviços). Documentar o comando
   para o usuário rodar.
