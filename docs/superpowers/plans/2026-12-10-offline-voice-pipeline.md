@@ -35,7 +35,7 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 |---|---|
 | **Parte atual** | PARTE 4 **concluída** (aguardando o merge do PR #4). Próxima: PARTE 5 |
 | **Última task concluída** | T15 (notebook do Kaggle) |
-| **Branch / PR** | PARTE 4: branch `feat/2.7-parte-4` (PR ainda não aberto). PARTE 3: PR #3 (mergeado). PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
+| **Branch / PR** | PARTE 4: branch `feat/2.7-parte-4`, PR #4 (https://github.com/LeloJNM/assistant-robot/pull/4), aguardando merge do usuário. PARTE 3: PR #3 (mergeado). PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
 | **Próximo passo** | Check-in da PARTE 4 com o usuário (gravar as ~20 falas, rodar no PC e no Kaggle); depois PARTE 5 (T16) |
 | **Bloqueios do usuário** | Nenhum. Ver "Já disponível no PC" logo abaixo. |
