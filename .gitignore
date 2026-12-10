@@ -15,3 +15,6 @@ server/scripts/output/
 **/__pycache__/
 *.pyc
 .pytest_cache/
+
+# Venv do sidecar de STT (Python 3.12, torch) — item 2.7
+server/sidecars/stt/.venv-stt/

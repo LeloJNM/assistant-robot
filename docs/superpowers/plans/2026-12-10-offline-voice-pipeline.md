@@ -33,12 +33,34 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 
 | | |
 |---|---|
-| **Parte atual** | PARTE 1 **concluída** (aguardando check-in do usuário). Próxima: PARTE 2 |
-| **Última task concluída** | T5 (`LocalEngine` + config) |
-| **Branch / PR** | PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
+| **Parte atual** | PARTE 2 em andamento |
+| **Última task concluída** | T6 (sidecar de STT) |
+| **Branch / PR** | PARTE 2: branch `feat/2.7-parte-2` (PR ainda não aberto). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
-| **Próximo passo** | T6 (sidecar de STT) |
-| **Bloqueios do usuário** | Para a PARTE 2: instalar o Ollama e o Python 3.12 (`py -3.12`) e ter Docker Desktop com GPU **ou** aceitar o Kokoro-FastAPI nativo. A sessão da PARTE 2 confere antes de começar. |
+| **Próximo passo** | T7 (`docs/local-models-setup.md`) |
+| **Bloqueios do usuário** | Nenhum para começar a PARTE 2. Ver "Já disponível no PC" logo abaixo. |
+
+### Já disponível no PC (levantado em 2026-12-10)
+
+- **Ollama 0.40.3** rodando em `:11434`, com 4 modelos baixados:
+  - `gemma4:e2b` (4,6 GB);
+  - `qwen3.5:4b` (3,3 GB);
+  - `qwen3:4b` (2,5 GB);
+  - `llama-guard3:1b` (1,6 GB). Testado pelo `/v1/chat/completions`, respondeu `safe`.
+- O default `LOCAL_LLM_MODEL=gemma4:e4b` **não está baixado**. Use `qwen3.5:4b` ou
+  `gemma4:e2b` no `.env`, ou rode `ollama pull gemma4:e4b`.
+- **Cache do Hugging Face** (`~/.cache/huggingface/hub`), de uma tentativa anterior:
+  - `handy-computer/cohere-transcribe-2.0-nano-gguf`: `cohere-transcribe-2.0-nano-Q8_0.gguf`
+    (504 MB). É **GGUF**, não os pesos transformers, então a T6 precisa de um backend GGUF
+    (CrispASR ou similar) ou baixar `CohereLabs/cohere-transcribe-2.0-nano`;
+  - `hexgrad/Kokoro-82M`: `kokoro-v1_0.pth` mais as vozes `pf_dora`, `pm_alex` e `pm_santa`
+    (314 MB). Isso permite rodar o Kokoro **nativo**, com o pacote `kokoro` num venv 3.12, sem a
+    imagem Docker;
+  - `mobiuslabsgmbh/faster-whisper-large-v3-turbo` (1,6 GB): a linha de base do STT.
+- Python 3.12 (`py -3.12`) instalado, mas **sem pacotes** (nenhum torch, kokoro ou
+  faster-whisper). Não foi achado nenhum venv da tentativa anterior.
+- Docker Desktop instalado, ainda **sem a imagem do Kokoro**. A GPU dentro do Docker não foi
+  testada.
 
 ### Prompt para continuar numa sessão nova
 
@@ -158,7 +180,7 @@ ao do `discrete`.
 **Check de saída:** com Ollama, Kokoro e o sidecar no ar, um turno com
 `server/scripts/ws_voice_test_client.py` usando o engine `local` responde em áudio.
 
-- [ ] **T6. Sidecar de STT** em `server/sidecars/stt/`
+- [x] **T6. Sidecar de STT** em `server/sidecars/stt/`
   - **Arquivos:** `app.py` (FastAPI), `requirements.txt`, `README.md`. O venv `.venv-stt` usa
     Python 3.12 com torch CUDA.
   - **Endpoint:** `POST /v1/audio/transcriptions` (multipart `file`, `model`, `language`), que
@@ -171,6 +193,8 @@ ao do `discrete`.
   - O modelo carrega uma vez no startup e é aquecido com 1 s de silêncio.
   - **Teste:** pytest do sidecar com o backend mockado.
   - **Check do usuário:** transcrever um WAV de `server/scripts/output/`.
+  - **Feito:** 11 testes do sidecar passando no `.venv-stt` (backend falso). A instalação do
+    torch/transformers e a transcrição real ficam com o usuário (comandos no README do sidecar).
 
 - [ ] **T7. `docs/local-models-setup.md`**
   - `ollama pull` dos modelos: gemma4:e4b, qwen3.5:9b, qwen3:4b/8b, llama-guard3:1b.
@@ -271,3 +295,15 @@ ao do `discrete`.
   `pm_alex`...). Qualquer outra (ex.: `marin`) cai em `LOCAL_TTS_VOICE`.
 - 2026-12-10 (T5): `LOCAL_LLM_EXTRA_BODY` (JSON) repassa opções ao Ollama, por exemplo para
   desligar o "thinking" do Qwen3. Vale confirmar na PARTE 2 qual campo o Ollama aceita.
+- 2026-12-10 (T6): o sidecar tem **dois requirements**: `requirements.txt` (leve: FastAPI,
+  numpy, pytest; é o que os testes usam) e `requirements-gpu.txt` (transformers da `main`,
+  accelerate, faster-whisper). O torch CUDA vem do índice do PyTorch (`cu126`). Os testes rodam de
+  `server/sidecars/stt/` com `.venv-stt/Scripts/python.exe -m pytest -q` e não entram na suíte
+  do servidor.
+- 2026-12-10 (T6): o backend `cohere-*` usa os pesos do **transformers** (model card), não o
+  GGUF do cache: CrispASR não tem pacote Python e o transformers cobre nano e 2B com o mesmo
+  código. Custo: ~1 GB de download na primeira subida.
+- 2026-12-10 (T6): dtype padrão `float16` (env `STT_DTYPE`), não o bf16 dos pesos: a RTX 2070 é
+  Turing e não tem bf16 nativo.
+- 2026-12-10 (T6): o campo `model` do pedido é aceito e ignorado; o sidecar serve o backend
+  carregado no boot. As inferências passam por um lock (uma por vez na GPU).

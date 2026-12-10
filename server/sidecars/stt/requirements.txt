@@ -1,0 +1,8 @@
+# Base do sidecar de STT (leve: o que o app e os testes usam). Python 3.12.
+fastapi==0.139.0
+uvicorn[standard]==0.51.0
+python-multipart==0.0.34
+numpy==2.5.1
+# testes
+httpx==0.29.0
+pytest==9.1.1

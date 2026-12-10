@@ -1,0 +1,8 @@
+# Backends de verdade (GPU). Instalar DEPOIS do requirements.txt — ver README.md.
+# torch com CUDA vem do índice do PyTorch (comando no README), não daqui.
+#
+# Cohere Transcribe 2.0: o model card pede o transformers da branch main.
+transformers[torch,audio] @ git+https://github.com/huggingface/transformers
+accelerate
+# Linha de base (STT_BACKEND=faster-whisper)
+faster-whisper
