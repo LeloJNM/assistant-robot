@@ -250,8 +250,11 @@ novo de servidor, porque a parte só mexe em PWA e `.bat`.
   - trocar entre discrete e realtime apagava uma voz custom da OpenAI;
   - o `.bat` era versionado com LF (agora há o `.gitattributes`);
   - faltava o aviso da regra de bloqueio do `python.exe` no firewall.
-- **Falta (usuário):** a regra `netsh` como admin e um turno real da ESP pela LAN, que fica para a
-  PARTE 6.
+- **Firewall e LAN (usuário, 2026-12-11):**
+  - a regra `netsh` foi criada como admin;
+  - a Ethernet passou de Pública para **Privada** (sem isso a regra não valia);
+  - o painel `http://192.168.0.3:8000/app` abriu **no celular** pela rede local.
+- **Falta:** um turno real da ESP pela LAN, que fica para a PARTE 6.
 
 ---
 
