@@ -1,0 +1,50 @@
+{
+  "_comment": "Combinações do benchmark PC x Kaggle (item 2.7, PARTE 4). Ver docs/superpowers/specs/2026-12-11-benchmark-pc-vs-kaggle-design.md. Todo qwen3.5 leva reasoning_effort=none (sem isso o thinking muda os tempos). stt_backend tem de bater com o STT_BACKEND do sidecar; as outras combinações são puladas.",
+  "combos": [
+    {
+      "id": "A0",
+      "stt_backend": "cohere-nano",
+      "llm_model": "qwen3.5:4b",
+      "llm_extra_body": {"reasoning_effort": "none"},
+      "moderation_model": "llama-guard3:1b",
+      "tts_voice": "pf_dora",
+      "machines": ["pc", "kaggle"]
+    },
+    {
+      "id": "A1",
+      "stt_backend": "cohere-nano",
+      "llm_model": "gemma4:e4b",
+      "llm_extra_body": {},
+      "moderation_model": "llama-guard3:1b",
+      "tts_voice": "pf_dora",
+      "machines": ["pc", "kaggle"]
+    },
+    {
+      "id": "A2",
+      "stt_backend": "cohere-nano",
+      "llm_model": "qwen3.5:9b",
+      "llm_extra_body": {"reasoning_effort": "none"},
+      "moderation_model": null,
+      "tts_voice": "pf_dora",
+      "machines": ["pc", "kaggle"]
+    },
+    {
+      "id": "K1",
+      "stt_backend": "cohere-2b",
+      "llm_model": "qwen3.5:9b",
+      "llm_extra_body": {"reasoning_effort": "none"},
+      "moderation_model": "llama-guard3:1b",
+      "tts_voice": "pf_dora",
+      "machines": ["kaggle"]
+    },
+    {
+      "id": "K2",
+      "stt_backend": "cohere-2b",
+      "llm_model": "qwen3.5:27b",
+      "llm_extra_body": {"reasoning_effort": "none"},
+      "moderation_model": "llama-guard3:1b",
+      "tts_voice": "pf_dora",
+      "machines": ["kaggle"]
+    }
+  ]
+}

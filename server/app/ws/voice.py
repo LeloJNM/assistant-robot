@@ -15,12 +15,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
+from pathlib import Path
 
 import jwt
 from fastapi import WebSocket, WebSocketDisconnect
 
 from ..auth import verify_token
+from ..config import settings
 from ..devices.telemetry import parse_battery_message
 from ..models import DeviceConfig
 
@@ -131,6 +134,32 @@ def _dispatch_device_text(app, device_id: str, text: str) -> None:
             waiter.resolve(device_id, rev)
 
 
+def _record_wav(folder: Path, device_id: str, wav: bytes) -> Path | None:
+    """Salva o WAV recebido para o benchmark (item 2.7, PARTE 4).
+
+    Nome `<device_id>_<AAAAMMDD-HHMMSS>.wav`; dois turnos no mesmo segundo
+    ganham o sufixo `-1`, `-2`... em vez de se sobrescreverem. Uma falha de
+    disco só vira log: gravar a amostra nunca derruba o turno.
+    """
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        # O device_id vem do token (o auto-pair não valida o formato): só letras,
+        # dígitos, `_` e `-` entram no nome, para nada ser gravado fora da pasta.
+        safe_id = re.sub(r"[^\w-]", "_", device_id)
+        base = f"{safe_id}_{time.strftime('%Y%m%d-%H%M%S')}"
+        path = folder / f"{base}.wav"
+        n = 0
+        while path.exists():
+            n += 1
+            path = folder / f"{base}-{n}.wav"
+        path.write_bytes(wav)
+        print(f"[BENCH] WAV gravado: {path}")
+        return path
+    except OSError as exc:
+        print(f"[BENCH] falha ao gravar o WAV em {folder}: {exc}")
+        return None
+
+
 async def voice_endpoint(websocket: WebSocket) -> None:
     token = websocket.query_params.get("token", "")
     device_id_hint = websocket.query_params.get("device_id")
@@ -181,6 +210,8 @@ async def voice_endpoint(websocket: WebSocket) -> None:
                 f"[TIMING] WS WAV recebido: {len(wav)} bytes "
                 f"({wav_seconds:.2f}s de áudio)"
             )
+            if settings.bench_record_dir:
+                _record_wav(Path(settings.bench_record_dir), device_id, wav)
 
             config = await app.state.store.get_config(device_id)
             # Escolhe o motor de voz POR TURNO a partir da config do device

@@ -75,9 +75,9 @@ for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "Get-NetIPConf
 echo ============================================================
 echo.
 echo Se a ESP ou o celular nao conectarem, libere a porta 8000 no firewall
-echo (uma vez, num terminal de ADMINISTRADOR):
+echo (uma vez em cada PC, num terminal de ADMINISTRADOR):
 echo   netsh advfirewall firewall add rule name="Robot Server 8000" dir=in action=allow protocol=TCP localport=8000 profile=private
-echo A rede Wi-Fi precisa estar como "Privada" no Windows.
+echo A conexao com a rede local (cabo ou Wi-Fi) precisa estar como "Privada" no Windows.
 echo Se o Windows perguntar sobre o python.exe, permita em "Redes privadas"
 echo ^(um bloqueio do python.exe vence a regra da porta; ver docs\local-models-setup.md^).
 echo.

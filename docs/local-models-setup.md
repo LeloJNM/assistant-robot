@@ -203,17 +203,28 @@ Dê um duplo clique em **`Iniciar Robot Server (LAN).bat`**, na raiz do repo. El
 
 Na ESP, ponha esse endereço como URL do servidor no portal de configuração. O painel fica em
 `http://<ip>:8000/app`. Se aparecerem dois endereços (uma VPN como o Radmin também tem gateway),
-use o da rede Wi-Fi, normalmente `192.168.x.x`.
+use o da rede local (cabo ou Wi-Fi), normalmente `192.168.x.x`.
 
-**Firewall (uma vez, num terminal de administrador).** Sem isso, a ESP e o celular não alcançam a
-porta 8000:
+**Firewall (uma vez em cada PC que for servidor, num terminal de administrador).** Sem isso, a
+ESP e o celular não alcançam a porta 8000. A regra fica no Windows daquele PC: num PC novo, ou
+depois de reinstalar o Windows, rode de novo:
 
 ```powershell
 netsh advfirewall firewall add rule name="Robot Server 8000" dir=in action=allow protocol=TCP localport=8000 profile=private
 ```
 
-A regra vale para redes **privadas**: no Windows, a rede Wi-Fi precisa estar marcada como
-"Privada" (Configurações → Rede e Internet → Wi-Fi → propriedades da rede).
+A regra vale só para redes **privadas**. A conexão do PC com a rede local (o **cabo** ou o
+**Wi-Fi**, o que estiver em uso) precisa estar marcada como "Privada": Configurações → Rede e
+Internet → Ethernet (ou Wi-Fi) → Tipo de perfil de rede. Também dá para fazer num terminal de
+administrador, por exemplo `Set-NetConnectionProfile -InterfaceAlias "Ethernet" -NetworkCategory
+Private`. O Windows costuma marcar uma rede nova como **Pública**, e aí a regra não vale. Uma VPN
+(ex.: Radmin) pode ficar como pública: assim a porta 8000 não abre por ela. Para conferir (não
+precisa de admin):
+
+```powershell
+Get-NetConnectionProfile | Select-Object InterfaceAlias, NetworkCategory
+Get-NetFirewallRule -DisplayName 'Robot Server 8000' | Select-Object Enabled, Profile, Action
+```
 
 Na primeira vez que o servidor sobe em `0.0.0.0`, o Windows pode perguntar se o `python.exe` pode
 acessar a rede: **permita em "Redes privadas"**. Se a pergunta for cancelada, o Windows cria regras
