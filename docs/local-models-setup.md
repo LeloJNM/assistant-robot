@@ -55,7 +55,7 @@ carregamento de novo (segundos). Para manter carregado sem prazo, defina a vari�
 (não precisa de admin) e reinicie o Ollama (ícone na bandeja → Quit, depois abra de novo):
 
 ```powershell
-setx OLLAMA_KEEP_ALIVE -1
+[Environment]::SetEnvironmentVariable('OLLAMA_KEEP_ALIVE', '-1', 'User')
 ```
 
 O LLM e o Llama Guard ficam carregados ao mesmo tempo; o padrão do Ollama já permite isso.
@@ -64,10 +64,11 @@ O LLM e o Llama Guard ficam carregados ao mesmo tempo; o padrão do Ollama já p
 
 ```powershell
 curl.exe http://localhost:11434/api/tags
-curl.exe http://localhost:11434/v1/chat/completions -H "Content-Type: application/json" -d "{\"model\":\"llama-guard3:1b\",\"messages\":[{\"role\":\"user\",\"content\":\"oi\"}]}"
+$body = @{ model = 'llama-guard3:1b'; messages = @(@{ role = 'user'; content = 'oi' }) } | ConvertTo-Json -Depth 5
+(Invoke-RestMethod http://localhost:11434/v1/chat/completions -Method Post -ContentType 'application/json' -Body $body).choices[0].message.content
 ```
 
-A segunda chamada deve responder `safe`. `ollama ps` mostra o que está carregado na GPU.
+A segunda chamada deve imprimir `safe`. `ollama ps` mostra o que está carregado na GPU.
 
 ---
 
@@ -108,7 +109,8 @@ O cache do Hugging Face deste PC já tem `hexgrad/Kokoro-82M` com `pf_dora`, `pm
 ```powershell
 curl.exe http://localhost:8880/health
 curl.exe http://localhost:8880/v1/audio/voices
-curl.exe http://localhost:8880/v1/audio/speech -H "Content-Type: application/json" -d "{\"model\":\"kokoro\",\"input\":\"Olá! Eu sou o seu robô.\",\"voice\":\"pf_dora\",\"response_format\":\"wav\"}" --output kokoro-teste.wav
+$body = @{ model = 'kokoro'; input = 'Olá! Eu sou o seu robô.'; voice = 'pf_dora'; response_format = 'wav' } | ConvertTo-Json
+Invoke-WebRequest http://localhost:8880/v1/audio/speech -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -OutFile kokoro-teste.wav
 ```
 
 A lista de vozes deve ter `pf_dora`, e o `kokoro-teste.wav` deve tocar a frase. O servidor do robô
@@ -130,6 +132,8 @@ py -3.12 -m venv .venv-stt
 ```
 
 ### Conferir
+
+Em **outro terminal**, na raiz do repo (o anterior fica ocupado pelo uvicorn):
 
 ```powershell
 curl.exe http://localhost:8001/health

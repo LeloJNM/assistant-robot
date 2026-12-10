@@ -143,3 +143,19 @@ def test_default_monta_providers_de_settings():
     assert p.llm_model == settings.local_llm_model
     assert p.log_costs is False
     asyncio.run(engine.close_all())
+
+
+def test_clientes_locais_nao_refazem_pedido():
+    """Em localhost um retry só repete a inferência na GPU (3x o tempo de um
+    turno que falhou). O SDK da OpenAI tenta 2 vezes a mais por padrão."""
+    from app.pipeline.engine import _local_providers_from_settings
+
+    p = _local_providers_from_settings()
+    try:
+        assert {p.stt_client.max_retries, p.llm_client.max_retries, p.tts_client.max_retries} == {0}
+    finally:
+        async def close():
+            for c in (p.stt_client, p.llm_client, p.tts_client):
+                await c.close()
+
+        asyncio.run(close())

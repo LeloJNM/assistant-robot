@@ -133,3 +133,22 @@ def test_load_backend_rejeita_nome_desconhecido():
 
 def test_load_backend_conhece_os_tres_backends():
     assert set(sidecar.BACKENDS) == {"cohere-nano", "cohere-2b", "faster-whisper"}
+
+
+def test_audio_vazio_devolve_texto_vazio_sem_chamar_o_backend(client, backend):
+    n = len(backend.calls)
+    r = _post(client, _wav(np.zeros(800, np.int16)))  # 50 ms: curto demais
+    assert r.status_code == 200
+    assert r.json() == {"text": ""}
+    assert len(backend.calls) == n
+
+
+def test_dtype_padrao_float16_na_gpu_e_float32_na_cpu():
+    assert sidecar.resolve_dtype_name("cuda", None) == "float16"
+    assert sidecar.resolve_dtype_name("cpu", None) == "float32"
+    assert sidecar.resolve_dtype_name("cuda", "float32") == "float32"
+
+
+def test_dtype_invalido_da_erro_claro():
+    with pytest.raises(ValueError, match="STT_DTYPE"):
+        sidecar.resolve_dtype_name("cuda", "fp16")

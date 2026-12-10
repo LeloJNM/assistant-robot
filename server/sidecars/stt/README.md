@@ -20,7 +20,15 @@ taxa ou estéreo é convertido para 16 kHz mono; algo que não seja WAV 16-bit v
 | `faster-whisper` | `mobiuslabsgmbh/faster-whisper-large-v3-turbo` | Linha de base (já está no cache do HF). |
 
 Outras variáveis: `STT_MODEL_ID` (troca o repo), `STT_LANGUAGE` (default `pt`),
-`STT_DEVICE` (`cuda`/`cpu`), `STT_DTYPE` (default `float16`; a RTX 2070 não tem bf16 nativo).
+`STT_DEVICE` (`cuda`/`cpu`), `STT_DTYPE` (`float16` por padrão na GPU, porque a RTX 2070 não
+tem bf16 nativo; `float32` na CPU).
+
+> **Transcrição vazia, repetida ou estranha com o Cohere?** Os pesos são bf16 e o fp16 pode dar
+> overflow. Suba com `$env:STT_DTYPE = "float32"` (o nano cabe: ~1,8 GB).
+>
+> **faster-whisper reclamando de `cublas64_12.dll` ou `cudnn_ops64_9.dll`?** O CTranslate2 usa as
+> DLLs CUDA que vêm com o torch: rode `$env:PATH = "$PWD\.venv-stt\Lib\site-packages\torch\lib;$env:PATH"`
+> antes de subir.
 
 > O GGUF `handy-computer/cohere-transcribe-2.0-nano-gguf` que está no cache **não** é usado:
 > o backend `cohere-*` usa os pesos do transformers (baixados na primeira subida, ~1 GB).
@@ -43,6 +51,8 @@ $env:STT_BACKEND = "cohere-nano"
 ```
 
 ## Conferir
+
+Em outro terminal, de `server/sidecars/stt/`:
 
 ```powershell
 curl.exe http://localhost:8001/health

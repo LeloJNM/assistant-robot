@@ -207,8 +207,9 @@ ao do `discrete`.
     fora do ar, sem derrubar o servidor.
   - Aquecer em background: 1 token do LLM e 1 frase curta no TTS.
 
-**Check-in com o usuário.** Resultado da PARTE 2 (código): `pytest` do servidor com 185 passed
-(base: 175; 10 testes novos de health check e aquecimento) e 11 testes do sidecar no `.venv-stt`.
+**Check-in com o usuário.** Resultado da PARTE 2 (código): `pytest` do servidor com 186 passed
+(base: 175; 11 testes novos: health check, aquecimento e retry dos clientes locais) e 14 testes do
+sidecar no `.venv-stt`.
 Smoke real: com o Ollama no ar, o boot apontou `ollama pull gemma4:e4b` e, com `qwen3.5:4b`,
 aqueceu o LLM em 7,5 s. **Pendente (usuário):** instalar o torch/transformers do sidecar e o
 Kokoro, e rodar o check de saída (turno `local` com `ws_voice_test_client.py`).
@@ -326,3 +327,9 @@ Kokoro, e rodar o check de saída (turno `local` com `ws_voice_test_client.py`).
   raiz do `base_url`. Timeout de 2 s por serviço; tudo roda numa task cancelada no shutdown.
 - 2026-12-10 (T8): o aquecimento usa `stream_reply`/`stream_pcm16k` (o mesmo caminho do turno,
   com `extra_body` e taxa do TTS) e só roda para o serviço que respondeu ao health check.
+- 2026-12-10 (revisão da PARTE 2): os clientes `AsyncOpenAI` do engine local agora usam
+  `max_retries=0`. Antes, um erro do sidecar (500) fazia o SDK repetir o pedido 2x, rodando 3
+  inferências na GPU antes do `error`. O sidecar devolve `{"text": ""}` para áudio com menos de
+  100 ms, o `STT_DTYPE` é validado (`float32` por padrão na CPU) e os comandos de conferência do
+  doc passaram a usar `Invoke-RestMethod` (o `curl.exe -d "{\"...\"}"` quebra o JSON no
+  PowerShell).

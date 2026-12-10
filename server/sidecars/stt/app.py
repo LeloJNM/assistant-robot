@@ -14,8 +14,8 @@ Env:
 - `STT_MODEL_ID`: troca o repo do Hugging Face do backend escolhido.
 - `STT_LANGUAGE`: idioma quando o pedido não manda um (default `pt`).
 - `STT_DEVICE`: `cuda` (default) ou `cpu`.
-- `STT_DTYPE`: dtype do Cohere (default `float16`; a RTX 2070 é Turing e não tem
-  bf16 nativo). Use `bfloat16` em GPUs Ampere ou mais novas.
+- `STT_DTYPE`: dtype do Cohere: `float16` (default na GPU; a RTX 2070 é Turing e
+  não tem bf16 nativo), `bfloat16` (Ampere ou mais nova) ou `float32` (default na CPU).
 """
 from __future__ import annotations
 
@@ -31,6 +31,20 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
 SAMPLE_RATE = 16000
+# Abaixo disso não há fala para transcrever: devolve "" sem ocupar a GPU (e sem
+# arriscar um erro do modelo, que viraria 500).
+MIN_SAMPLES = SAMPLE_RATE // 10  # 100 ms
+_DTYPES = ("float16", "bfloat16", "float32")
+
+
+def resolve_dtype_name(device: str, env_value: str | None) -> str:
+    """dtype do Cohere: `STT_DTYPE` se vier; senão float16 na GPU (a RTX 2070 não
+    tem bf16 nativo) e float32 na CPU (fp16 na CPU é lento ou sem suporte)."""
+    if env_value:
+        if env_value not in _DTYPES:
+            raise ValueError(f"STT_DTYPE inválido: {env_value!r} (use um de {_DTYPES})")
+        return env_value
+    return "float32" if device == "cpu" else "float16"
 
 
 class Backend(Protocol):
@@ -55,7 +69,7 @@ class CohereBackend:
         self.name = name
         self.model_id = model_id
         self.processor = AutoProcessor.from_pretrained(model_id)
-        dtype = getattr(torch, os.environ.get("STT_DTYPE", "float16"))
+        dtype = getattr(torch, resolve_dtype_name(device, os.environ.get("STT_DTYPE")))
         self.model = AutoModelForSpeechSeq2Seq.from_pretrained(
             model_id, device_map=device, dtype=dtype
         )
@@ -122,6 +136,8 @@ def decode_wav(data: bytes) -> np.ndarray:
     if channels > 1:
         audio = audio.reshape(-1, channels).mean(axis=1)
     if rate != SAMPLE_RATE and audio.size:
+        # Interpolação linear, sem filtro anti-aliasing: suficiente para um WAV
+        # avulso de teste; a ESP já manda 16 kHz e não passa por aqui.
         n_out = round(audio.size * SAMPLE_RATE / rate)
         t_out = np.arange(n_out) * (rate / SAMPLE_RATE)
         audio = np.interp(t_out, np.arange(audio.size), audio).astype(np.float32)
@@ -172,6 +188,8 @@ def create_app(
             audio = decode_wav(await file.read())
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
+        if audio.size < MIN_SAMPLES:
+            return {"text": ""}
         text = await run_in_threadpool(_run, audio, language or language_default)
         return {"text": (text or "").strip()}
 
