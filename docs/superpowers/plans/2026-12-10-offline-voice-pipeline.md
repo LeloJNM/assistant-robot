@@ -34,9 +34,9 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 | | |
 |---|---|
 | **Parte atual** | PARTE 1 (em andamento) |
-| **Última task concluída** | T3 (container Providers) |
-| **Último commit** | `d1f428e` (o commit da última task é o seguinte a este) |
-| **Próximo passo** | T4 |
+| **Última task concluída** | T4 (moderação Llama Guard) |
+| **Último commit** | `b512d30` (o commit da última task é o seguinte a este) |
+| **Próximo passo** | T5 |
 | **Bloqueios do usuário** | nenhum na PARTE 1 |
 
 ### Prompt para continuar numa sessão nova
@@ -112,14 +112,14 @@ ao do `discrete`.
   - **A assinatura de `VoiceEngine.run_turn` não muda.**
   - **Check:** os testes atuais de orquestrador e engine passam sem alteração.
 
-- [ ] **T4. Moderação com Llama Guard**
+- [x] **T4. Moderação com Llama Guard**
   - **Arquivo:** `server/app/moderation/policy.py`.
   - `LlamaGuardModerationPolicy(client, model)`:
     - o nível `off` e o texto vazio pulam a checagem;
     - chama `chat.completions` com `[{"role":"user","content":text}]`;
     - a resposta `safe` libera; `unsafe\nS1,S10` bloqueia com reason `S1,S10`;
     - se der erro, libera (fail-open, como a da OpenAI).
-  - **Teste:** `tests/moderation/test_llama_guard.py`, cobrindo safe, unsafe, off e erro.
+  - **Teste:** `tests/test_moderation_llama_guard.py`, cobrindo safe, unsafe, off e erro.
   - **Check:** pytest verde.
 
 - [ ] **T5. `LocalEngine` + config**
