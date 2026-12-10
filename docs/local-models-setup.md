@@ -186,3 +186,34 @@ server\.venv\Scripts\python.exe -m server.scripts.ws_voice_test_client
 O cliente usa o device `test-ws-client-0-3`: troque o engine **dele** para `local` antes. A fala de
 entrada ainda é gerada pelo TTS da OpenAI (precisa de `OPENAI_API_KEY`); o turno em si (STT, LLM,
 moderação e TTS) roda só nos serviços locais. As respostas ficam em `server/scripts/output/`.
+
+---
+
+## 5. Rodar na LAN (sem ngrok)
+
+Dê um duplo clique em **`Iniciar Robot Server (LAN).bat`**, na raiz do repo. Ele:
+
+1. sobe o sidecar de STT (janela `stt`) e o Kokoro nativo (janela `kokoro`, de
+   `%USERPROFILE%\Kokoro-FastAPI`), se ainda não estiverem no ar;
+2. confere o Ollama e avisa se ele estiver fora do ar (abra o app do Ollama);
+3. espera o STT e o Kokoro responderem (até 120 s), para o boot do servidor já encontrá-los e
+   aquecer tudo;
+4. sobe o servidor em `0.0.0.0:8000` (janela `servidor`) e imprime o endereço na rede local,
+   por exemplo `http://192.168.0.3:8000`.
+
+Na ESP, ponha esse endereço como URL do servidor no portal de configuração. O painel fica em
+`http://<ip>:8000/app`. Se aparecerem dois endereços (uma VPN como o Radmin também tem gateway),
+use o da rede Wi-Fi, normalmente `192.168.x.x`.
+
+**Firewall (uma vez, num terminal de administrador).** Sem isso, a ESP e o celular não alcançam a
+porta 8000:
+
+```powershell
+netsh advfirewall firewall add rule name="Robot Server 8000" dir=in action=allow protocol=TCP localport=8000 profile=private
+```
+
+A regra vale para redes **privadas**: no Windows, a rede Wi-Fi precisa estar marcada como
+"Privada" (Configurações → Rede e Internet → Wi-Fi → propriedades da rede).
+
+Para parar, feche as janelas `servidor`, `stt` e `kokoro`. Se um serviço cair, a janela dele
+continua aberta e mostra o erro.

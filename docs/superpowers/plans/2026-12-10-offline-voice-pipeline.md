@@ -34,10 +34,10 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 | | |
 |---|---|
 | **Parte atual** | PARTE 3 em andamento (PARTE 2 mergeada no PR #2) |
-| **Última task concluída** | T9 (PWA com engine `local` e vozes do Kokoro) |
+| **Última task concluída** | T10 (`Iniciar Robot Server (LAN).bat`) |
 | **Branch / PR** | PARTE 3: branch `feat/2.7-parte-3`, PR a abrir no fim da parte. PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
-| **Próximo passo** | T10 (`Iniciar Robot Server (LAN).bat`) |
+| **Próximo passo** | Check-in da PARTE 3 com o usuário; depois PARTE 4 (T11) |
 | **Bloqueios do usuário** | Nenhum. Ver "Já disponível no PC" logo abaixo. |
 
 ### Já disponível no PC (levantado em 2026-12-10)
@@ -230,11 +230,16 @@ meta de 1,5 s da PARTE 6: o gargalo é o 1º token do LLM (1,1 a 1,7 s).
     temporário): trocar o engine troca a lista, o hint e o placeholder; salvar com `local` +
     `pm_alex` grava e volta igual depois do reload; nenhum erro de JS. ui-consistency: o checker
     calibrado achou a diferença plantada, e o check da página real não achou diferenças.
-- [ ] **T10. `Iniciar Robot Server (LAN).bat`**
+- [x] **T10. `Iniciar Robot Server (LAN).bat`**
   - Sobe o sidecar de STT, confere se o Ollama e o Kokoro estão no ar e sobe o uvicorn em
     `0.0.0.0:8000`.
   - Imprime o IP da LAN.
   - O comando `netsh` do firewall vai documentado para o usuário rodar como admin.
+  - **Feito:** rodado de verdade com os três serviços fora do ar, exceto o Ollama. Subiu o STT e o
+    Kokoro, esperou os dois responderem e subiu o servidor. O boot listou o engine local, e
+    `http://192.168.0.3:8000/health` e `/app` responderam 200 pelo IP da LAN (do próprio PC; de
+    outro aparelho depende da regra de firewall). Seção "Rodar na LAN" em
+    `docs/local-models-setup.md`. pytest 189 passed.
 
 **Check-in com o usuário.**
 
@@ -464,6 +469,17 @@ A0/A1/A2/K1/K2. O `bench_report.py` junta os dois CSVs numa tabela por combinaç
   **usuário** troca o engine, uma voz fora do novo catálogo vira a 1ª dele (`marin` ↔ `pf_dora`).
   Ao carregar ou salvar, uma voz salva fora do catálogo fica em “Outra…” e não é trocada (o
   servidor já mapeia uma voz que não é do Kokoro para `LOCAL_TTS_VOICE`).
+- 2026-12-11 (T10): o `.bat` também **sobe o Kokoro nativo** (de `%USERPROFILE%\Kokoro-FastAPI`),
+  não só confere, como já faz com o STT. Desde 2026-12-11 o Kokoro é nativo no PC, e sem isso o
+  usuário teria de subir à mão. O Ollama é só conferido (é um app de bandeja). As variáveis do
+  Kokoro ficam num `setlocal`, para não vazarem para o servidor do robô.
+- 2026-12-11 (T10): o `.bat` espera o STT e o Kokoro responderem antes de subir o servidor (até
+  120 s). Sem isso, o health check do boot (T8) os via fora do ar e pulava o aquecimento. Cada
+  janela usa `cmd /k`: na 1ª execução o Kokoro caiu e a janela fechou junto, sem mostrar o erro
+  (nas execuções seguintes ele subiu normalmente). A espera usa `ping`, não `timeout`, que
+  falha quando a entrada não é um console.
+- 2026-12-11 (T10): o IP é o das interfaces com gateway padrão. Neste PC aparecem dois: o do
+  Wi-Fi (`192.168.0.3`) e o de uma VPN (`26.x`, Radmin). O doc diz para usar o do Wi-Fi.
 - 2026-12-11: **PARTE 4 replanejada** como benchmark PC × Kaggle (opção B, aprovada pelo usuário):
   A0/A1/A2 nos dois lados e K1/K2 (Cohere 2B + LLM maior) só no Kaggle. O Kaggle **não** vira
   servidor do robô (túnel desaconselhado pelos termos e contra a versão offline). Tasks T11–T15.
