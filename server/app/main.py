@@ -1,6 +1,7 @@
 """Montagem da app FastAPI: lifespan (dependências), REST e WebSocket."""
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from contextlib import asynccontextmanager
 
@@ -15,6 +16,7 @@ from .devices.telemetry import TelemetryStore
 from .models import VOICE_ENGINES
 from .moderation.policy import OpenAIModerationPolicy
 from .pipeline.engine import get_engine
+from .pipeline.local_health import local_engine_in_use, local_startup
 from .router import router
 from .ws.voice import voice_endpoint
 
@@ -49,9 +51,18 @@ async def lifespan(app: FastAPI):
           f"LLM={settings.local_llm_model}@{settings.local_llm_base_url}, "
           f"TTS={settings.local_tts_model}/{settings.local_tts_voice}@{settings.local_tts_base_url}, "
           f"MOD={settings.local_moderation_model}")
+    # Engine local em uso: pinga os 3 serviços e aquece LLM/TTS em BACKGROUND
+    # (o boot não espera nem cai se algo estiver fora do ar; ver local_health.py).
+    local_task = None
+    if await local_engine_in_use(app.state.store):
+        local_task = asyncio.create_task(local_startup(app.state.engines["local"]))
     try:
         yield
     finally:
+        if local_task is not None and not local_task.done():
+            local_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await local_task
         # Fecha as sessões Realtime vivas antes do client (evita sockets pendurados
         # no shutdown; o teardown por-conexão já cobre o caso comum).
         for eng in app.state.engines.values():

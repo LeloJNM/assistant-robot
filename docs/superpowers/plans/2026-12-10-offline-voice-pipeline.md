@@ -33,11 +33,11 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 
 | | |
 |---|---|
-| **Parte atual** | PARTE 2 em andamento |
-| **Última task concluída** | T7 (`docs/local-models-setup.md`) |
+| **Parte atual** | PARTE 2 **código concluído** (aguardando check-in do usuário e o check de saída com os serviços no ar). Próxima: PARTE 3 |
+| **Última task concluída** | T8 (health check e aquecimento no startup) |
 | **Branch / PR** | PARTE 2: branch `feat/2.7-parte-2` (PR ainda não aberto). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
-| **Próximo passo** | T8 (health check e aquecimento no startup) |
+| **Próximo passo** | Usuário: instalar o sidecar e o Kokoro e rodar o check de saída da PARTE 2. Depois, T9 (PWA) |
 | **Bloqueios do usuário** | Nenhum para começar a PARTE 2. Ver "Já disponível no PC" logo abaixo. |
 
 ### Já disponível no PC (levantado em 2026-12-10)
@@ -202,12 +202,16 @@ ao do `discrete`.
   - Kokoro-FastAPI na GPU no Windows.
   - `curl` de conferência para cada serviço.
 
-- [ ] **T8. Health check e aquecimento no startup** (`main.py`)
+- [x] **T8. Health check e aquecimento no startup** (`main.py`)
   - Se o engine `local` estiver em uso, pingar os 3 serviços e logar claramente o que estiver
     fora do ar, sem derrubar o servidor.
   - Aquecer em background: 1 token do LLM e 1 frase curta no TTS.
 
-**Check-in com o usuário.**
+**Check-in com o usuário.** Resultado da PARTE 2 (código): `pytest` do servidor com 185 passed
+(base: 175; 10 testes novos de health check e aquecimento) e 11 testes do sidecar no `.venv-stt`.
+Smoke real: com o Ollama no ar, o boot apontou `ollama pull gemma4:e4b` e, com `qwen3.5:4b`,
+aqueceu o LLM em 7,5 s. **Pendente (usuário):** instalar o torch/transformers do sidecar e o
+Kokoro, e rodar o check de saída (turno `local` com `ws_voice_test_client.py`).
 
 ---
 
@@ -314,3 +318,11 @@ ao do `discrete`.
   recomenda `qwen3.5:*` para a família Qwen.
 - 2026-12-10 (T7): Kokoro pela imagem Docker GPU como opção principal (já traz o espeak-ng), e o
   `start-gpu.ps1` nativo como alternativa.
+- 2026-12-10 (T8): "engine local em uso" = `VOICE_ENGINE=local` no `.env` **ou** algum device com
+  `voice_engine="local"` no store, lido no boot. Um device que troca para `local` depois do boot
+  não dispara o check (o 1º turno dele paga o aquecimento).
+- 2026-12-10 (T8): o check do Ollama vai além do ping: confere em `/v1/models` se o modelo do LLM
+  e o da moderação estão baixados e loga o `ollama pull` que falta. STT e TTS: `GET /health` na
+  raiz do `base_url`. Timeout de 2 s por serviço; tudo roda numa task cancelada no shutdown.
+- 2026-12-10 (T8): o aquecimento usa `stream_reply`/`stream_pcm16k` (o mesmo caminho do turno,
+  com `extra_body` e taxa do TTS) e só roda para o serviço que respondeu ao health check.
