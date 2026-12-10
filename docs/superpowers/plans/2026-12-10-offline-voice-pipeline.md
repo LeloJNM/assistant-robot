@@ -236,25 +236,126 @@ meta de 1,5 s da PARTE 6: o gargalo é o 1º token do LLM (1,1 a 1,7 s).
 
 ---
 
-# PARTE 4: benchmark
+# PARTE 4: benchmark PC × Kaggle
 
-- [ ] **T11. `server/scripts/bench_local.py`**
-  - **Entrada:** pasta com WAVs e um `.txt` de referência por WAV.
-  - **Métricas:**
-    - WER (`jiwer`);
-    - tempo do STT;
-    - tempo até o primeiro token;
-    - tempo até o primeiro áudio;
-    - pico de VRAM (`nvidia-smi`).
-  - **Saída:** CSV, mais os WAVs de resposta para a nota de qualidade da voz.
-  - **Depende do usuário:** ~20 WAVs reais gravados pela ESP e a rodada das combinações A1/A2
-    (spec §2.5).
+**Design:** `docs/superpowers/specs/2026-12-11-benchmark-pc-vs-kaggle-design.md` (aprovado em
+2026-12-11, opção B). Ele **substitui** a antiga T11 e a seção §2.5 do spec onde os dois divergirem.
+
+**Check de saída:** `bench_local.py` roda no PC com A0/A1/A2 sobre os WAVs reais e no Kaggle com
+A0/A1/A2/K1/K2. O `bench_report.py` junta os dois CSVs numa tabela por combinação × máquina.
+
+**Interfaces da parte** (todas em `server/scripts/bench_local.py`, a menos que dito o contrário):
+- `Sample(name: str, wav: bytes, reference: str | None)`; `load_samples(folder: Path) -> list[Sample]`
+  lê `*.wav` em ordem de nome; `NN.txt` ao lado vira `reference`, e sem ele fica `None`.
+- `Combo(id, stt_backend, llm_model, llm_extra_body: dict, moderation_model: str | None,
+  tts_voice, machines: list[str])`; `load_combos(path: Path) -> list[Combo]`.
+- `TurnResult(combo, sample, machine, gpu, warmup: bool, transcript, wer: float | None,
+  stt_s, first_token_s, first_audio_s, total_s, reply_pcm_bytes, error: str | None)`.
+- `wer(reference: str, hypothesis: str) -> float`: minúsculas, sem pontuação, `jiwer`.
+- `async measure_turn(providers, moderation, sample, config) -> TurnResult`: os tempos são
+  segundos desde o envio do WAV até, respectivamente, o evento `transcription`, o 1º `token`, o
+  1º `pcm` e o fim do `run_pipeline`.
+- Colunas do CSV = campos de `TurnResult`, nessa ordem, mais `vram_peak_mib` por combinação.
+
+- [ ] **T11. Gravar os WAVs da ESP**
+  - **Arquivo:** `server/app/ws/voice.py`, com a config nova `bench_record_dir: str = ""` em
+    `config.py` e `.env.example` (`BENCH_RECORD_DIR`).
+  - Com a pasta definida, cada WAV recebido é salvo como `<device_id>_<AAAAMMDD-HHMMSS>.wav` antes
+    do turno. Vazio (o padrão) não grava nada.
+  - **Teste:** `tests/test_ws_bench_record.py`, que confere que com a pasta definida o arquivo
+    aparece com os bytes recebidos, e sem ela nada é gravado.
+  - **Check:** pytest verde.
+  - **Usuário:** gravar ~20 falas (crianças e adultos) e escrever o `.txt` de cada uma.
+
+- [ ] **T12. Núcleo do `bench_local.py`**
+  - **Arquivos:** `server/scripts/bench_local.py`, `server/scripts/bench_combos.json` (as
+    combinações A0, A1, A2, K1 e K2 do design) e `jiwer` no `requirements.txt`.
+  - Implementa `load_samples`, `load_combos`, `wer` e `measure_turn` das Interfaces.
+    `measure_turn` usa `run_pipeline` com a `DeviceConfig` padrão.
+  - Com `moderation_model = None`, usa a `NoOpModerationPolicy`. Senão, usa
+    `LlamaGuardModerationPolicy`.
+  - **Teste:** `tests/test_bench_local.py`:
+    - `wer("Olá, robô!", "olá robô") == 0.0`;
+    - um WAV sem `.txt` dá `reference None` e `wer None`;
+    - com `FakeClient(stt_delay=0.05, llm_first_delay=0.05)`: `stt_s >= 0.05` e
+      `stt_s <= first_token_s <= first_audio_s <= total_s`;
+    - um turno com o `FakeClient` cujo STT levanta vira `TurnResult` com `error` preenchido, sem
+      exceção;
+    - `load_combos` lê o `bench_combos.json` real e acha os 5 ids.
+  - **Check:** pytest verde.
+
+- [ ] **T13. CLI do benchmark: máquinas, troca de modelo e VRAM**
+  - **Arquivo:** `server/scripts/bench_local.py` (`main()`). Uso:
+    `python -m server.scripts.bench_local --wavs DIR --machine pc|kaggle --out DIR [--combos ARQ]`.
+  - Roda só as combinações cuja `machines` contém `--machine` e cujo `stt_backend` é o que o
+    sidecar serve agora (`GET /health` → `backend`). As outras são puladas com log. Para comparar
+    Nano e 2B, o sidecar é reiniciado com outro `STT_BACKEND` e o script é rodado de novo.
+  - Entre combinações, descarrega os modelos da anterior no Ollama (`POST /api/generate` com
+    `{"model": m, "keep_alive": 0}` na raiz do `LOCAL_LLM_BASE_URL`).
+  - O 1º WAV de cada combinação é rodado com `warmup=True`.
+  - Grava `results.csv` (em modo append, para juntar as rodadas Nano e 2B) e
+    `replies/<combo>/<sample>.wav`.
+  - **VRAM:** `VramSampler` faz uma thread com `nvidia-smi --query-gpu=memory.used
+    --format=csv,noheader,nounits` a cada 0,5 s e guarda o pico da **soma** das GPUs.
+    `parse_nvidia_smi(text) -> int`.
+  - **Teste** (mesmo arquivo de teste):
+    - `parse_nvidia_smi("3180\n512\n") == 3692`;
+    - o filtro de combinações por máquina e backend (`select_combos(combos, machine, backend)`);
+    - o descarregamento manda `keep_alive: 0` para cada modelo da combinação anterior
+      (`httpx.MockTransport`);
+    - um modelo que não existe no Ollama (404) vira linhas com `error`, e a combinação seguinte
+      roda.
+  - **Check:** pytest verde. **Usuário + eu:** rodar no PC com A0 nos WAVs que existirem.
+
+- [ ] **T14. `bench_report.py`**
+  - **Arquivo:** `server/scripts/bench_report.py`.
+    `python -m server.scripts.bench_report results-pc.csv results-kaggle.csv > report.md`.
+  - Uma linha por (combinação, máquina), sem as linhas `warmup` nem as com `error`. Colunas:
+    - n;
+    - WER médio;
+    - mediana e p90 de `stt_s`, `first_token_s`, `first_audio_s` e `total_s`;
+    - pico de VRAM;
+    - número de erros.
+  - **Teste:** `tests/test_bench_report.py`, com dois CSVs sintéticos:
+    - a mediana de `[1, 2, 3, 10]` dá `2.5`;
+    - as linhas `warmup` e as com erro ficam fora das médias, mas os erros são contados.
+  - **Check:** pytest verde.
+
+- [ ] **T15. Notebook do Kaggle**
+  - **Arquivos:** `server/scripts/kaggle/setup.sh`, `server/scripts/kaggle/bench_kaggle.ipynb` e
+    `server/scripts/kaggle/README.md` (passo a passo: telefone verificado, Dataset privado com os
+    WAVs, acelerador "GPU T4 x2", internet ligada).
+  - O `setup.sh` (Linux do Kaggle):
+    - instala o Ollama (`install.sh` oficial) e o `espeak-ng` (apt);
+    - instala o Kokoro-FastAPI (clone + `pip install -e ".[gpu]"`) e o sidecar
+      (`requirements.txt` + `requirements-gpu.txt`);
+    - sobe o Ollama na GPU 0 e o STT e o Kokoro na GPU 1 (`CUDA_VISIBLE_DEVICES`), todos em
+      `127.0.0.1`;
+    - faz `ollama pull` dos modelos do `bench_combos.json` para `kaggle`;
+    - **falha alto** (`set -euo pipefail` e uma mensagem clara) sem GPU ou sem internet.
+  - O notebook clona o repo, roda o `setup.sh`, roda o bench com `cohere-nano`, reinicia o
+    sidecar com `cohere-2b`, roda de novo e deixa o `results.csv` e os `replies/` em
+    `/kaggle/working`.
+  - **Check:** `bash -n setup.sh` e o notebook carrega como JSON válido (`nbformat`).
+    **Usuário:** rodar no Kaggle e baixar o CSV.
+
+**Review Focus da parte** (o que os testes não pegam):
+1. Um WAV que não está em 16 kHz mono 16-bit (gravado fora da ESP): o sidecar converte, mas a taxa
+   do WAV entra no tempo do STT. O README do bench pede WAVs da ESP.
+2. No Kaggle, a primeira subida baixa vários GB: o tempo de setup não pode entrar nas medições.
+3. O `qwen3.5` sem `reasoning_effort: "none"` mudaria os tempos de forma silenciosa: o JSON de
+   combinações precisa levá-lo em todo Qwen3.5.
+4. Um serviço que cai no meio da rodada: as linhas devem sair com `error` e a rodada não deve parar.
+5. GPUs diferentes nos dois lados: a coluna `gpu` (nome do `nvidia-smi`) deixa isso visível no
+   relatório.
+
+**Check-in com o usuário.**
 
 ---
 
 # PARTE 5: mDNS (opcional, recomendado)
 
-- [ ] **T12. Descoberta do servidor por mDNS**
+- [ ] **T16. Descoberta do servidor por mDNS**
   - **Servidor:** anunciar `_robotvoice._tcp` com `zeroconf` (env `MDNS_ENABLED`).
   - **Firmware:**
     - com `serverUrl == "auto"` ou host `.local`, resolver com
@@ -355,3 +456,7 @@ meta de 1,5 s da PARTE 6: o gargalo é o 1º token do LLM (1,1 a 1,7 s).
   ~0,2 s; a RAM livre foi de 0,4 para 3,5 GB. O Docker continua sendo o caminho para a nuvem (imagem
   baixada, container `kokoro` parado sem restart). Obs.: o Docker também roda containers de outro
   projeto, que seguem ocupando RAM na VM do WSL.
+- 2026-12-11: **PARTE 4 replanejada** como benchmark PC × Kaggle (opção B, aprovada pelo usuário):
+  A0/A1/A2 nos dois lados e K1/K2 (Cohere 2B + LLM maior) só no Kaggle. O Kaggle **não** vira
+  servidor do robô (túnel desaconselhado pelos termos e contra a versão offline). Tasks T11–T15.
+  As antigas T11 e T12 (mDNS) foram renumeradas: o mDNS agora é a T16.
