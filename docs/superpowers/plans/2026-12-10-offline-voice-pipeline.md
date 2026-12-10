@@ -241,7 +241,17 @@ meta de 1,5 s da PARTE 6: o gargalo é o 1º token do LLM (1,1 a 1,7 s).
     outro aparelho depende da regra de firewall). Seção "Rodar na LAN" em
     `docs/local-models-setup.md`. pytest 189 passed.
 
-**Check-in com o usuário.**
+**Check-in com o usuário.** Resultado da PARTE 3: pytest do servidor com 189 passed. Não há teste
+novo de servidor, porque a parte só mexe em PWA e `.bat`.
+- **PWA:** smoke no Edge headless; check ui-consistency calibrado (plant detectado) e sem diferenças.
+- **`.bat`:** rodado de verdade. Subiu STT e Kokoro, esperou os dois e subiu o servidor, que
+  respondeu 200 em `http://192.168.0.3:8000/health` e `/app`.
+- **Revisão final (subagente):** 0 Critical, 3 Important, todos corrigidos:
+  - trocar entre discrete e realtime apagava uma voz custom da OpenAI;
+  - o `.bat` era versionado com LF (agora há o `.gitattributes`);
+  - faltava o aviso da regra de bloqueio do `python.exe` no firewall.
+- **Falta (usuário):** a regra `netsh` como admin e um turno real da ESP pela LAN, que fica para a
+  PARTE 6.
 
 ---
 
@@ -478,6 +488,9 @@ A0/A1/A2/K1/K2. O `bench_report.py` junta os dois CSVs numa tabela por combinaç
   janela usa `cmd /k`: na 1ª execução o Kokoro caiu e a janela fechou junto, sem mostrar o erro
   (nas execuções seguintes ele subiu normalmente). A espera usa `ping`, não `timeout`, que
   falha quando a entrada não é um console.
+- 2026-12-11 (revisão da PARTE 3): só se troca a voz quando o **catálogo** muda (OpenAI ↔ Kokoro).
+  Entre discrete e realtime, uma voz de "Outra…" (ex.: `cedar`) fica. `.gitattributes` com
+  `*.bat text eol=crlf`: com LF, o cmd pode não achar os rótulos do `call`/`goto`.
 - 2026-12-11 (T10): o IP é o das interfaces com gateway padrão. Neste PC aparecem dois: o do
   Wi-Fi (`192.168.0.3`) e o de uma VPN (`26.x`, Radmin). O doc diz para usar o do Wi-Fi.
 - 2026-12-11: **PARTE 4 replanejada** como benchmark PC × Kaggle (opção B, aprovada pelo usuário):

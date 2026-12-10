@@ -78,6 +78,8 @@ echo Se a ESP ou o celular nao conectarem, libere a porta 8000 no firewall
 echo (uma vez, num terminal de ADMINISTRADOR):
 echo   netsh advfirewall firewall add rule name="Robot Server 8000" dir=in action=allow protocol=TCP localport=8000 profile=private
 echo A rede Wi-Fi precisa estar como "Privada" no Windows.
+echo Se o Windows perguntar sobre o python.exe, permita em "Redes privadas"
+echo ^(um bloqueio do python.exe vence a regra da porta; ver docs\local-models-setup.md^).
 echo.
 echo Para parar: feche as janelas "servidor", "stt" e "kokoro".
 echo Esta janela pode ser fechada.

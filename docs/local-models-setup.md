@@ -215,5 +215,16 @@ netsh advfirewall firewall add rule name="Robot Server 8000" dir=in action=allow
 A regra vale para redes **privadas**: no Windows, a rede Wi-Fi precisa estar marcada como
 "Privada" (Configurações → Rede e Internet → Wi-Fi → propriedades da rede).
 
+Na primeira vez que o servidor sobe em `0.0.0.0`, o Windows pode perguntar se o `python.exe` pode
+acessar a rede: **permita em "Redes privadas"**. Se a pergunta for cancelada, o Windows cria regras
+que *bloqueiam* o `python.exe`, e um bloqueio vence a regra da porta 8000. Nesse caso, a ESP
+continua sem conectar. Para conferir, num terminal de administrador:
+
+```powershell
+Get-NetFirewallRule -Direction Inbound -Action Block | Where-Object DisplayName -like '*python*' | Select-Object DisplayName, Profile
+```
+
+Se aparecer alguma, remova-a em `wf.msc` (Regras de Entrada) e suba o servidor de novo.
+
 Para parar, feche as janelas `servidor`, `stt` e `kokoro`. Se um serviço cair, a janela dele
 continua aberta e mostra o erro.

@@ -41,6 +41,7 @@ const CARD_SEGMENTS = 12;
 // ── Estado ──────────────────────────────────────────────────────────────────
 let loadedConfig = null;   // snapshot do DeviceConfig carregado (base do diff)
 let currentDeviceId = null;
+let voiceListEngine = null; // engine cujo catálogo de vozes está no select agora
 
 // ── Atalhos DOM ──────────────────────────────────────────────────────────────
 const $ = (id) => document.getElementById(id);
@@ -389,20 +390,23 @@ function updateVoiceEngineFields() {
   $("realtime-model-field").hidden = engine !== "realtime";
   const voice = currentVoice();
   buildVoiceOptions(engine);
+  voiceListEngine = engine;
   setVoiceFields(voice);
   const texts = engine === "local" ? VOICE_TEXTS.local : VOICE_TEXTS.openai;
   $("voice-hint").textContent = texts.hint;
   $("voice-custom").placeholder = texts.placeholder;
 }
 
-// Troca de modo pelo usuário: uma voz que não existe no catálogo do novo engine
-// (ex.: "marin" → local) vira a 1ª voz dele. Ao carregar/salvar não troca nada:
-// a voz salva fica em "Outra…", para não perder o dado.
+// Troca de modo pelo usuário: só quando o catálogo muda (OpenAI ↔ Kokoro), uma voz
+// que não existe no novo catálogo (ex.: "marin" → local) vira a 1ª voz dele.
+// discrete ↔ realtime usam o mesmo catálogo: a voz, mesmo uma de "Outra…", fica.
+// Ao carregar/salvar não troca nada: a voz salva fica em "Outra…", para não perder o dado.
 function onVoiceEngineChange() {
   const engine = $("voice-engine").value;
+  const catalogChanged = voicesFor(voiceListEngine) !== voicesFor(engine);
   const voice = currentVoice();
   updateVoiceEngineFields();
-  if (!voicesFor(engine).includes(voice)) setVoiceFields(voicesFor(engine)[0]);
+  if (catalogChanged && !voicesFor(engine).includes(voice)) setVoiceFields(voicesFor(engine)[0]);
 }
 
 // Garante uma opção para um modelo fora do catálogo (não perde o dado carregado).
@@ -581,6 +585,7 @@ function wire() {
   $("persona").addEventListener("input", updatePersonaCount);
   $("config-form").addEventListener("submit", onSave);
   buildVoiceOptions($("voice-engine").value);
+  voiceListEngine = $("voice-engine").value;
   buildRealtimeModelOptions();
 }
 
