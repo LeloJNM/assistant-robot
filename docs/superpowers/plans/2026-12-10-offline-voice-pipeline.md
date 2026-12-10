@@ -350,3 +350,8 @@ meta de 1,5 s da PARTE 6: o gargalo é o 1º token do LLM (1,1 a 1,7 s).
   limitar o WSL no `.wslconfig` ou rodar o Kokoro nativo (`start-gpu.ps1`).
 - 2026-12-10 (check de saída): o `qwen3.5:4b` responde com emojis e markdown (`**56**`), que vão
   para o TTS. Fica para a persona/sanitização do texto antes do TTS (fora da PARTE 2).
+- 2026-12-11: **Kokoro saiu do Docker no PC** (decisão do usuário): Kokoro-FastAPI nativo, venv
+  próprio em `~/Kokoro-FastAPI` (Python 3.12, torch 2.8.0+cu126), mesma API na `:8880`. Frase em
+  ~0,2 s; a RAM livre foi de 0,4 para 3,5 GB. O Docker continua sendo o caminho para a nuvem (imagem
+  baixada, container `kokoro` parado sem restart). Obs.: o Docker também roda containers de outro
+  projeto, que seguem ocupando RAM na VM do WSL.

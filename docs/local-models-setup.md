@@ -80,43 +80,69 @@ A segunda chamada deve imprimir `safe`. `ollama ps` mostra o que está carregado
 As vozes em português são `pf_dora` (feminina, default de `LOCAL_TTS_VOICE`), `pm_alex` e
 `pm_santa`. Uma voz que não seja do Kokoro (ex.: `marin`, da OpenAI) cai em `LOCAL_TTS_VOICE`.
 
-### Opção A (recomendada): Docker com GPU
+### No PC: nativo, sem Docker (recomendado)
 
-Precisa do Docker Desktop com o backend WSL 2 (o suporte a GPU vem com o driver NVIDIA do
-Windows).
+No Docker, a VM do WSL prende vários GB de RAM, e no check de saída da PARTE 2 isso fez o Ollama
+falhar ao carregar o LLM. Nativo, o Kokoro usa ~1,5 GB e a frase sai em ~0,2 s na RTX 2070.
+
+Precisa do [espeak-ng](https://github.com/espeak-ng/espeak-ng) instalado em
+`C:\Program Files\eSpeak NG` (instalador `.msi`; é ele que faz a pronúncia do português). Fora
+do repo, em PowerShell:
+
+```powershell
+cd $HOME
+git clone --depth 1 https://github.com/remsky/Kokoro-FastAPI.git
+cd Kokoro-FastAPI
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install uv
+$env:VIRTUAL_ENV = "$PWD\.venv"
+.venv\Scripts\uv.exe pip install -e ".[gpu]"
+# O passo acima instala o torch de CPU (o `uv pip` ignora o índice CUDA do projeto). Troque:
+.venv\Scripts\uv.exe pip install "torch==2.8.0+cu126" --index-url https://download.pytorch.org/whl/cu126
+.venv\Scripts\python.exe -c "import torch; print(torch.cuda.is_available())"   # deve dar True
+$env:PYTHONUTF8 = 1
+.venv\Scripts\python.exe docker/scripts/download_model.py --output api/src/models/v1_0
+```
+
+Para subir (as mesmas variáveis do `start-gpu.ps1`, mas só em `127.0.0.1`):
+
+```powershell
+cd $HOME\Kokoro-FastAPI
+$env:PHONEMIZER_ESPEAK_LIBRARY = "C:\Program Files\eSpeak NG\libespeak-ng.dll"
+$env:PYTHONUTF8 = 1
+$env:PROJECT_ROOT = "$PWD"
+$env:USE_GPU = "true"
+$env:PYTHONPATH = "$PWD;$PWD\api"
+$env:MODEL_DIR = "src/models"
+$env:VOICES_DIR = "src/voices/v1_0"
+$env:WEB_PLAYER_PATH = "$PWD\web"
+.venv\Scripts\python.exe -m uvicorn api.src.main:app --host 127.0.0.1 --port 8880
+```
+
+O log deve mostrar `CUDA: True` e `Model warmed up on cuda`.
+
+### Na nuvem: Docker com GPU
+
+É o caminho para quando o servidor for para a nuvem: a mesma API e a mesma porta, empacotadas
+(a imagem já traz o espeak-ng). A imagem `ghcr.io/remsky/kokoro-fastapi-gpu:latest` (~13 GB) está
+baixada neste PC, e o container `kokoro` ficou parado, sem restart automático.
 
 ```powershell
 docker run -d --name kokoro --restart unless-stopped --gpus all -p 8880:8880 ghcr.io/remsky/kokoro-fastapi-gpu:latest
 ```
 
-A imagem já traz o espeak-ng, usado como fallback de pronúncia. Na primeira subida ela baixa o
-modelo. Se a GPU não aparecer no container, teste `docker run --rm --gpus all ubuntu nvidia-smi`
-e, em último caso, use a imagem `ghcr.io/remsky/kokoro-fastapi-cpu:latest` (mais lenta).
-
-### Opção B: nativo, sem Docker
-
-Precisa do [uv](https://docs.astral.sh/uv/) e, para palavras desconhecidas, do
-[espeak-ng](https://github.com/espeak-ng/espeak-ng) (instalador `.msi`).
-
-```powershell
-git clone https://github.com/remsky/Kokoro-FastAPI.git
-cd Kokoro-FastAPI
-.\start-gpu.ps1
-```
-
-O cache do Hugging Face deste PC já tem `hexgrad/Kokoro-82M` com `pf_dora`, `pm_alex` e
-`pm_santa`.
+Se a GPU não aparecer no container, teste `docker run --rm --gpus all ubuntu nvidia-smi`.
 
 ### Conferir
 
 ```powershell
-curl.exe http://localhost:8880/health
-curl.exe http://localhost:8880/v1/audio/voices
+curl.exe http://127.0.0.1:8880/health
+curl.exe http://127.0.0.1:8880/v1/audio/voices
 $body = @{ model = 'kokoro'; input = 'Olá! Eu sou o seu robô.'; voice = 'pf_dora'; response_format = 'wav' } | ConvertTo-Json
 Invoke-WebRequest http://localhost:8880/v1/audio/speech -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -OutFile kokoro-teste.wav
 ```
 
-A lista de vozes deve ter `pf_dora`, e o `kokoro-teste.wav` deve tocar a frase. O servidor do robô
+A lista de vozes (objetos com `id`) deve ter `pf_dora`, e o `kokoro-teste.wav` deve tocar a frase. O servidor do robô
 pede `response_format="pcm"` (16-bit mono 24 kHz) e reamostra para 16 kHz.
 
 ---
