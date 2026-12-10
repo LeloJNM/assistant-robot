@@ -34,10 +34,10 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 | | |
 |---|---|
 | **Parte atual** | PARTE 2 em andamento |
-| **Última task concluída** | T6 (sidecar de STT) |
+| **Última task concluída** | T7 (`docs/local-models-setup.md`) |
 | **Branch / PR** | PARTE 2: branch `feat/2.7-parte-2` (PR ainda não aberto). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
-| **Próximo passo** | T7 (`docs/local-models-setup.md`) |
+| **Próximo passo** | T8 (health check e aquecimento no startup) |
 | **Bloqueios do usuário** | Nenhum para começar a PARTE 2. Ver "Já disponível no PC" logo abaixo. |
 
 ### Já disponível no PC (levantado em 2026-12-10)
@@ -196,7 +196,7 @@ ao do `discrete`.
   - **Feito:** 11 testes do sidecar passando no `.venv-stt` (backend falso). A instalação do
     torch/transformers e a transcrição real ficam com o usuário (comandos no README do sidecar).
 
-- [ ] **T7. `docs/local-models-setup.md`**
+- [x] **T7. `docs/local-models-setup.md`**
   - `ollama pull` dos modelos: gemma4:e4b, qwen3.5:9b, qwen3:4b/8b, llama-guard3:1b.
   - `OLLAMA_KEEP_ALIVE`, para manter os modelos carregados.
   - Kokoro-FastAPI na GPU no Windows.
@@ -307,3 +307,10 @@ ao do `discrete`.
   Turing e não tem bf16 nativo.
 - 2026-12-10 (T6): o campo `model` do pedido é aceito e ignorado; o sidecar serve o backend
   carregado no boot. As inferências passam por um lock (uma por vez na GPU).
+- 2026-12-10 (T7): **resolve a pendência da T5 sobre o thinking.** Testado no Ollama 0.40.3 pelo
+  `/v1/chat/completions`: `qwen3.5:4b` com `LOCAL_LLM_EXTRA_BODY={"reasoning_effort":"none"}`
+  responde direto; `gemma4:e2b` não pensa nem sem ele; no `qwen3:4b`, `reasoning_effort:"none"`
+  joga o raciocínio no `content` (seria falado) e `think:false`/`/no_think` são ignorados. O doc
+  recomenda `qwen3.5:*` para a família Qwen.
+- 2026-12-10 (T7): Kokoro pela imagem Docker GPU como opção principal (já traz o espeak-ng), e o
+  `start-gpu.ps1` nativo como alternativa.
