@@ -130,3 +130,154 @@ def test_moderacao_da_combo():
     from app.moderation.policy import LlamaGuardModerationPolicy
 
     assert isinstance(bl.moderation_for(combos["A0"], client), LlamaGuardModerationPolicy)
+
+
+# ================================================================ T13: CLI
+
+import json as _json  # noqa: E402
+
+import httpx  # noqa: E402
+from openai import AsyncOpenAI  # noqa: E402
+
+
+def _combo(id_, *, llm="qwen3.5:4b", mod="llama-guard3:1b", backend="cohere-nano",
+           machines=("pc", "kaggle")) -> bl.Combo:
+    return bl.Combo(id=id_, stt_backend=backend, llm_model=llm, llm_extra_body={},
+                    moderation_model=mod, tts_voice="pf_dora", machines=list(machines))
+
+
+def test_parse_nvidia_smi_soma_as_gpus():
+    assert bl.parse_nvidia_smi("3180\n512\n") == 3692
+    assert bl.parse_nvidia_smi("  800 \n") == 800
+
+
+def test_select_combos_por_maquina_e_backend():
+    combos = [
+        _combo("A0"),
+        _combo("K1", backend="cohere-2b", machines=("kaggle",)),
+        _combo("K0", machines=("kaggle",)),
+    ]
+
+    assert [c.id for c in bl.select_combos(combos, "pc", "cohere-nano")] == ["A0"]
+    assert [c.id for c in bl.select_combos(combos, "kaggle", "cohere-nano")] == ["A0", "K0"]
+    assert [c.id for c in bl.select_combos(combos, "kaggle", "cohere-2b")] == ["K1"]
+
+
+def test_stt_backend_le_o_health_do_sidecar():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/health"
+        return httpx.Response(200, json={"status": "ok", "backend": "cohere-2b"})
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            return await bl.stt_backend(http, "http://127.0.0.1:8001/v1")
+
+    assert asyncio.run(go()) == "cohere-2b"
+
+
+def _ollama_recorder(calls: list):
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.url.path, _json.loads(request.content)))
+        return httpx.Response(200, json={"done": True})
+
+    return httpx.MockTransport(handler)
+
+
+def test_unload_manda_keep_alive_zero_para_cada_modelo():
+    calls: list = []
+
+    async def go():
+        async with httpx.AsyncClient(transport=_ollama_recorder(calls)) as http:
+            await bl.unload_models(http, "http://127.0.0.1:11434/v1", _combo("A0"))
+
+    asyncio.run(go())
+
+    assert calls == [
+        ("/api/generate", {"model": "qwen3.5:4b", "keep_alive": 0}),
+        ("/api/generate", {"model": "llama-guard3:1b", "keep_alive": 0}),
+    ]
+
+
+def _fake_providers(_combo_):
+    return _providers(FakeClient())
+
+
+def test_run_bench_aquece_descarrega_e_grava_csv_e_replies(tmp_path):
+    calls: list = []
+    samples = [_sample(), bl.Sample(name="02", wav=b"RIFF" + b"\x00" * 3200, reference=None)]
+    combos = [_combo("A0"), _combo("A2", llm="qwen3.5:9b", mod=None)]
+
+    async def go():
+        async with httpx.AsyncClient(transport=_ollama_recorder(calls)) as http:
+            return await bl.run_bench(
+                combos, samples, machine="pc", gpu="RTX 2070", out_dir=tmp_path, http=http,
+                llm_base_url="http://127.0.0.1:11434/v1",
+                providers_factory=_fake_providers, vram_sampler=lambda: _StubVram(1234),
+            )
+
+    rows = asyncio.run(go())
+
+    assert [(r.combo, r.sample, r.warmup) for r in rows] == [
+        ("A0", "01", True), ("A0", "02", False), ("A2", "01", True), ("A2", "02", False),
+    ]
+    # Entre A0 e A2 (e no fim), descarrega os modelos da combinação anterior.
+    models = [body["model"] for _, body in calls]
+    assert models == ["qwen3.5:4b", "llama-guard3:1b", "qwen3.5:9b"]
+
+    import csv
+
+    with open(tmp_path / "results.csv", newline="", encoding="utf-8") as f:
+        lines = list(csv.DictReader(f))
+    assert len(lines) == 4
+    assert list(lines[0])[-1] == "vram_peak_mib"
+    assert list(lines[0])[:3] == ["combo", "sample", "machine"]
+    assert {ln["vram_peak_mib"] for ln in lines} == {"1234"}
+    assert (tmp_path / "replies" / "A0" / "01.wav").stat().st_size > 44
+
+    # Append: uma 2ª rodada (ex.: sidecar com cohere-2b) soma linhas sem 2º cabeçalho.
+    asyncio.run(go())
+    with open(tmp_path / "results.csv", newline="", encoding="utf-8") as f:
+        assert len(list(csv.DictReader(f))) == 8
+
+
+class _StubVram:
+    def __init__(self, peak):
+        self.peak = peak
+
+    def start(self):
+        return self
+
+    def stop(self):
+        return self.peak
+
+
+def test_modelo_inexistente_vira_erro_e_a_proxima_combo_roda(tmp_path):
+    def ollama(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/chat/completions"):
+            return httpx.Response(404, json={"error": {"message": "model 'x:99b' not found"}})
+        return httpx.Response(200, json={"done": True})
+
+    transport = httpx.MockTransport(ollama)
+
+    def factory(combo):
+        if combo.id == "BAD":
+            fake = FakeClient()
+            llm = AsyncOpenAI(base_url="http://127.0.0.1:11434/v1", api_key="local",
+                              max_retries=0, http_client=httpx.AsyncClient(transport=transport))
+            return Providers(stt_client=fake, llm_client=llm, tts_client=fake, log_costs=False)
+        return _providers(FakeClient())
+
+    async def go():
+        async with httpx.AsyncClient(transport=transport) as http:
+            return await bl.run_bench(
+                [_combo("BAD", llm="x:99b", mod=None), _combo("A0", mod=None)],
+                [_sample()], machine="pc", gpu="", out_dir=tmp_path, http=http,
+                llm_base_url="http://127.0.0.1:11434/v1",
+                providers_factory=factory, vram_sampler=lambda: _StubVram(None),
+            )
+
+    rows = asyncio.run(go())
+
+    assert [r.combo for r in rows] == ["BAD", "A0"]
+    assert rows[0].error
+    assert rows[1].error is None and rows[1].reply_pcm_bytes > 0

@@ -34,10 +34,10 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 | | |
 |---|---|
 | **Parte atual** | PARTE 4 em andamento (PARTE 3 mergeada no PR #3) |
-| **Última task concluída** | T12 (núcleo do `bench_local.py`) |
+| **Última task concluída** | T13 (CLI do benchmark) |
 | **Branch / PR** | PARTE 4: branch `feat/2.7-parte-4` (PR ainda não aberto). PARTE 3: PR #3 (mergeado). PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
-| **Próximo passo** | T13 (CLI do benchmark) |
+| **Próximo passo** | T14 (`bench_report.py`) |
 | **Bloqueios do usuário** | Nenhum. Ver "Já disponível no PC" logo abaixo. |
 
 ### Já disponível no PC (levantado em 2026-12-10)
@@ -313,7 +313,7 @@ A0/A1/A2/K1/K2. O `bench_report.py` junta os dois CSVs numa tabela por combinaç
     `server/`. **K2 = `qwen3.5:27b`**: o Ollama tem as tags 4b, 9b, 27b e 35b (não há 14b); o
     27b em Q4 passa um pouco de 16 GB (ver T15).
 
-- [ ] **T13. CLI do benchmark: máquinas, troca de modelo e VRAM**
+- [x] **T13. CLI do benchmark: máquinas, troca de modelo e VRAM**
   - **Arquivo:** `server/scripts/bench_local.py` (`main()`). Uso:
     `python -m server.scripts.bench_local --wavs DIR --machine pc|kaggle --out DIR [--combos ARQ]`.
   - Roda só as combinações cuja `machines` contém `--machine` e cujo `stt_backend` é o que o
@@ -335,6 +335,13 @@ A0/A1/A2/K1/K2. O `bench_report.py` junta os dois CSVs numa tabela por combinaç
     - um modelo que não existe no Ollama (404) vira linhas com `error`, e a combinação seguinte
       roda.
   - **Check:** pytest verde. **Usuário + eu:** rodar no PC com A0 nos WAVs que existirem.
+  - **Feito:** 6 testes novos (14 no arquivo). Os modelos de cada combinação são descarregados
+    **depois** dela, o que cobre "entre combinações" e também o fim. A VRAM é o pico por combinação.
+  - **Rodada real no PC (2026-12-11), A0, smoke:** 4 WAVs de `server/scripts/output/` (o
+    `input.wav` e 3 respostas antigas do robô, sem `.txt`, portanto sem WER), RTX 2070, STT
+    `cohere-nano`. Aquecimento: 1º áudio em 11,7 s. Depois: 1º áudio em 1,34 / 3,00 / 3,30 s e STT
+    em 0,83 a 1,43 s. Pico de VRAM: 7792 MiB (de 8192). O CSV e os `replies/` saíram certos. A rodada
+    para valer espera as ~20 falas gravadas com a T11.
 
 - [ ] **T14. `bench_report.py`**
   - **Arquivo:** `server/scripts/bench_report.py`.

@@ -17,10 +17,18 @@ Design: docs/superpowers/specs/2026-12-11-benchmark-pc-vs-kaggle-design.md
 """
 from __future__ import annotations
 
+import argparse
+import asyncio
+import csv
+import dataclasses
 import json
 import re
+import subprocess
 import sys
+import threading
 import time
+import wave
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -32,6 +40,7 @@ _SERVER_DIR = Path(__file__).resolve().parents[1]
 if str(_SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(_SERVER_DIR))
 
+import httpx  # noqa: E402
 import jiwer  # noqa: E402
 
 from app.config import settings  # noqa: E402
@@ -227,3 +236,233 @@ async def measure_turn(
         reply_pcm_bytes=pcm_bytes,
         error=error,
     )
+
+
+# -------------------------------------------------------------- seleção
+
+
+def select_combos(combos: list[Combo], machine: str, backend: str | None) -> list[Combo]:
+    """As combinações desta máquina cujo STT é o que o sidecar serve agora.
+
+    O sidecar carrega um backend só (STT_BACKEND); para comparar Nano e 2B,
+    reinicia-se o sidecar com o outro backend e roda-se o script de novo.
+    """
+    return [c for c in combos if machine in c.machines and c.stt_backend == backend]
+
+
+def _service_root(base_url: str) -> str:
+    """`http://host:porta/v1` → `http://host:porta` (health e API nativa do Ollama)."""
+    root = base_url.rstrip("/")
+    return root[: -len("/v1")] if root.endswith("/v1") else root
+
+
+async def stt_backend(http: httpx.AsyncClient, stt_base_url: str) -> str | None:
+    """O backend que o sidecar de STT carregou no boot (`GET /health`)."""
+    try:
+        resp = await http.get(f"{_service_root(stt_base_url)}/health", timeout=5)
+        resp.raise_for_status()
+        return resp.json().get("backend")
+    except (httpx.HTTPError, ValueError) as exc:
+        print(f"[BENCH] sidecar de STT fora do ar ({exc})")
+        return None
+
+
+async def unload_models(http: httpx.AsyncClient, llm_base_url: str, combo: Combo) -> None:
+    """Tira da VRAM os modelos da combinação (`keep_alive: 0` na API do Ollama),
+    para a próxima combinação medir com a GPU livre."""
+    models = [combo.llm_model] + ([combo.moderation_model] if combo.moderation_model else [])
+    for model in models:
+        try:
+            await http.post(
+                f"{_service_root(llm_base_url)}/api/generate",
+                json={"model": model, "keep_alive": 0},
+                timeout=30,
+            )
+        except httpx.HTTPError as exc:
+            print(f"[BENCH] falha ao descarregar {model}: {exc}")
+
+
+# ------------------------------------------------------------------- VRAM
+
+_NVSMI_USED = ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"]
+
+
+def parse_nvidia_smi(text: str) -> int:
+    """MiB usados, somando todas as GPUs (uma linha por GPU)."""
+    return sum(int(line.strip()) for line in text.splitlines() if line.strip())
+
+
+def gpu_name() -> str:
+    """O nome das GPUs (`nvidia-smi`), ex.: `Tesla T4 + Tesla T4`. Vazio sem GPU."""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=10, check=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return " + ".join(line.strip() for line in out.splitlines() if line.strip())
+
+
+class VramSampler:
+    """Thread que lê o `nvidia-smi` a cada `interval` s e guarda o pico da soma."""
+
+    def __init__(self, interval: float = 0.5) -> None:
+        self._interval = interval
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.peak: int | None = None
+
+    def _sample(self) -> None:
+        try:
+            out = subprocess.run(
+                _NVSMI_USED, capture_output=True, text=True, timeout=5, check=True
+            ).stdout
+            used = parse_nvidia_smi(out)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return
+        self.peak = used if self.peak is None else max(self.peak, used)
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            self._sample()
+            self._stop.wait(self._interval)
+
+    def start(self) -> "VramSampler":
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+        return self
+
+    def stop(self) -> int | None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=10)
+        return self.peak
+
+
+# ---------------------------------------------------------------- rodada
+
+CSV_COLUMNS = [f.name for f in dataclasses.fields(TurnResult)] + ["vram_peak_mib"]
+
+
+def append_csv(path: Path, rows: list[TurnResult], vram_peak_mib: int | None) -> None:
+    """Acrescenta as linhas (cabeçalho só se o arquivo é novo): as rodadas com
+    Nano e com 2B vão para o mesmo `results.csv`."""
+    new = not path.exists() or path.stat().st_size == 0
+    with open(path, "a", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=CSV_COLUMNS)
+        if new:
+            writer.writeheader()
+        for row in rows:
+            data = dataclasses.asdict(row)
+            data["vram_peak_mib"] = "" if vram_peak_mib is None else vram_peak_mib
+            writer.writerow({k: "" if v is None else v for k, v in data.items()})
+
+
+def write_reply(path: Path, pcm: bytes) -> None:
+    """PCM16 16 kHz mono (o que sai para a ESP) como WAV, para ouvir a voz."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(settings.output_sample_rate)
+        w.writeframes(pcm)
+
+
+async def run_bench(
+    combos: list[Combo],
+    samples: list[Sample],
+    *,
+    machine: str,
+    gpu: str,
+    out_dir: Path,
+    http: httpx.AsyncClient,
+    llm_base_url: str,
+    providers_factory: Callable[[Combo], Providers] = providers_for,
+    vram_sampler: Callable[[], Any] = VramSampler,
+) -> list[TurnResult]:
+    """Cada combinação × cada WAV. O 1º WAV de cada combinação é o aquecimento
+    (`warmup=True`, fica fora do relatório). Depois de cada combinação, os
+    modelos dela saem da VRAM. Uma falha vira linha com `error`, e a rodada segue.
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    all_rows: list[TurnResult] = []
+    for combo in combos:
+        print(f"[BENCH] {combo.id}: {combo.llm_model} | STT {combo.stt_backend} | "
+              f"moderação {combo.moderation_model or 'desligada'}")
+        providers = providers_factory(combo)
+        moderation = moderation_for(combo, providers.llm_client)
+        config = config_for(combo)
+        sampler = vram_sampler().start()
+        rows: list[TurnResult] = []
+        try:
+            for i, sample in enumerate(samples):
+                pcm = bytearray()
+                row = await measure_turn(
+                    providers, moderation, sample, config,
+                    combo=combo.id, machine=machine, gpu=gpu, warmup=(i == 0), pcm_sink=pcm,
+                )
+                rows.append(row)
+                if pcm:
+                    write_reply(out_dir / "replies" / combo.id / f"{sample.name}.wav", bytes(pcm))
+                print(f"[BENCH]   {sample.name}{' (aquecimento)' if row.warmup else ''}: "
+                      f"1º áudio {'-' if row.first_audio_s is None else f'{row.first_audio_s:.2f}'} s"
+                      f"{' ERRO ' + row.error if row.error else ''}")
+        finally:
+            peak = sampler.stop()
+            append_csv(out_dir / "results.csv", rows, peak)
+            await unload_models(http, llm_base_url, combo)
+        all_rows.extend(rows)
+    return all_rows
+
+
+# -------------------------------------------------------------------- CLI
+
+
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(
+        prog="bench_local",
+        description="Benchmark do engine local (item 2.7): WAVs × combinações de modelos.",
+    )
+    p.add_argument("--wavs", type=Path, required=True, help="pasta com NN.wav e NN.txt")
+    p.add_argument("--machine", choices=["pc", "kaggle"], required=True)
+    p.add_argument("--out", type=Path, required=True, help="pasta de saída (results.csv, replies/)")
+    p.add_argument("--combos", type=Path, default=DEFAULT_COMBOS, help="JSON das combinações")
+    return p.parse_args(argv)
+
+
+async def _amain(args: argparse.Namespace) -> int:
+    samples = load_samples(args.wavs)
+    if not samples:
+        print(f"[BENCH] nenhum .wav em {args.wavs}")
+        return 2
+    gpu = gpu_name()
+    async with httpx.AsyncClient() as http:
+        backend = await stt_backend(http, settings.local_stt_base_url)
+        combos = load_combos(args.combos)
+        chosen = select_combos(combos, args.machine, backend)
+        for c in combos:
+            if c not in chosen:
+                why = (f"não roda em {args.machine}" if args.machine not in c.machines
+                       else f"STT {c.stt_backend} ≠ sidecar {backend}")
+                print(f"[BENCH] {c.id} pulada: {why}")
+        if not chosen:
+            print("[BENCH] nenhuma combinação para rodar")
+            return 2
+        print(f"[BENCH] {len(samples)} WAVs × {len(chosen)} combinações | máquina {args.machine}"
+              f" | GPU {gpu or '?'} | STT {backend}")
+        await run_bench(
+            chosen, samples, machine=args.machine, gpu=gpu, out_dir=args.out, http=http,
+            llm_base_url=settings.local_llm_base_url,
+        )
+    print(f"[BENCH] resultados em {args.out / 'results.csv'}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    return asyncio.run(_amain(_parse_args(argv)))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
