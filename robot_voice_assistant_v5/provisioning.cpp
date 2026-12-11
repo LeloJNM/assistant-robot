@@ -118,7 +118,8 @@ static void handleRoot() {
             "<input id=\"url\" name=\"url\" autocapitalize=\"none\" autocorrect=\"off\" value=\"");
   html += htmlEscape(cfg.serverUrl);
   html += F("\"><p class=\"hint\">Ja preenchido com o valor atual. Mude so se o servidor "
-            "estiver em outro endereco.</p>"
+            "estiver em outro endereco. Digite <b>auto</b> para o robo achar o servidor "
+            "na rede sozinho (mDNS), ou use http://&lt;ip&gt;:8000.</p>"
             "<button type=\"submit\">Salvar e reiniciar</button></form></div></body></html>");
 
   webServer.send(200, "text/html; charset=utf-8", html);
