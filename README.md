@@ -266,7 +266,7 @@ vira um ritmo ou uma intensidade:
 | Idle | verde fixo | respiração lenta (~3 s) |
 | Ouvindo | azul fixo | acesos cheio, fixos |
 | Processando | laranja piscando | pisca rápido (250 ms) |
-| Respondendo | verde-claro fixo | alternância esq/dir rápida (150 ms) |
+| Respondendo | verde-claro fixo | acesos, piscada dupla sincronizada a cada ~2,2 s |
 | Provisioning | magenta pulsando | alternância esq/dir lenta (800 ms) |
 | Preview long-press sleep | roxo | apagam |
 | Preview long-press provisioning | magenta | alternância lenta |
