@@ -546,6 +546,23 @@ que coordena os serviços e mostra o estado deles.
    abrindo o navegador.
 3. Logs com acentos (UTF-8 no Windows: `PYTHONUTF8=1`).
 
+**Check-in com o usuário (PARTE 6).**
+- `pytest` com 281 passed (base: 240; 41 testes novos em `tests/launcher/`: supervisor, API, entrada).
+- **Rodado de verdade com o `.bat (painel)`:** nenhuma janela; os 4 serviços verdes em ~30–40 s
+  (Ollama "externo"). Matar o Python do STT deixou o card "caiu"; o Reiniciar o trouxe de volta.
+  "Encerrar painel" fechou STT, Kokoro e servidor e deixou o Ollama. Matar o painel à força
+  derrubou os 3 pelo Job Object, sem órfãos.
+- ui-consistency: a calibração achou a diferença plantada; o checker real apontou 12 diferenças,
+  todas corrigidas, e a reconferência não achou mais nenhuma.
+- Revisão final (subagente): 0 Critical e 4 Important, todos corrigidos com teste:
+  - um start() que terminava depois do shutdown abria um processo órfão;
+  - dois "Iniciar" abriam duas cópias (VRAM);
+  - um health check velho deixava o card vermelho depois de "Parar";
+  - CSRF e DNS rebinding na API de 127.0.0.1 (também apontado pela revisão de segurança
+    automática): agora só os Hosts locais, e os POSTs exigem `X-Panel` e a Origin do painel.
+- **Falta (PARTE 7, usuário):** fechar o Ollama pela bandeja com o painel aberto e conferir o
+  vermelho → Iniciar. Rodei a queda com o STT, para não fechar o app do usuário.
+
 ---
 
 # PARTE 7: verificação final
@@ -666,6 +683,17 @@ que coordena os serviços e mostra o estado deles.
 - 2026-12-11: **nova PARTE 6, o painel de serviços no navegador** (pedido do usuário): substitui as
   várias janelas de terminal. O usuário escolheu uma página no navegador (e não uma tela no terminal
   nem um app de janela) e pôs a fase antes da verificação final, que virou a PARTE 7.
+- 2026-12-11 (T17): o painel não mata o que não abriu. Parar/Reiniciar num serviço "externo"
+  no ar é recusado (409); depois que ele cai, o "Iniciar" do painel o abre. O Ollama aberto pelo
+  painel fica fora do Job e continua na bandeja quando o painel fecha. Sem arquivo de PIDs: o Job
+  Object com KILL_ON_JOB_CLOSE cobre o painel morto à força.
+- 2026-12-11 (T17): os health checks rodam em paralelo: no Windows, uma porta fechada leva ~2 s
+  para recusar a conexão. As linhas de acesso dos health checks que deram certo ficam fora do log.
+- 2026-12-11 (T18): a página reusa o `styles.css` e os ícones da PWA (servidos pelo painel).
+  Novidades em relação à PWA: o bloco "Na rede local" num cartão, e um toast único depois de 3
+  falhas seguidas de consulta (com o painel fechado, os cards ficariam verdes para sempre).
+- 2026-12-11 (T19): quem abre o navegador é o `__main__`, não o `.bat`; numa 2ª instância, ele só
+  abre o navegador. Com `pythonw`, o stdout vai para `server/logs/painel.log`.
 - 2026-12-11: **PARTE 4 replanejada** como benchmark PC × Kaggle (opção B, aprovada pelo usuário):
   A0/A1/A2 nos dois lados e K1/K2 (Cohere 2B + LLM maior) só no Kaggle. O Kaggle **não** vira
   servidor do robô (túnel desaconselhado pelos termos e contra a versão offline). Tasks T11–T15.
