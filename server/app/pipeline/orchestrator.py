@@ -22,6 +22,7 @@ from ..moderation.policy import ModerationPolicy, ModerationVerdict
 from .llm import build_messages, stream_reply
 from .providers import Providers
 from .sentences import SentenceAccumulator
+from .speech_text import clean_for_speech
 from .stt import transcribe
 from .tts import stream_pcm16k
 from .cost import log_cost_summary
@@ -56,6 +57,11 @@ async def _speak(
     que fica pronto, reduzindo o tempo até o primeiro byte de áudio de ~1.6 s
     (frase inteira) para ~0.3 s (primeiro window de acumulação).
     """
+    # A LLM (sobretudo a local) responde em markdown; sem isto o TTS lê
+    # "asterisco asterisco". Frase que era só marcação não vira áudio.
+    text = clean_for_speech(text)
+    if not text:
+        return
     if tts_tracker is not None:
         tts_tracker["chars"] += len(text)
 

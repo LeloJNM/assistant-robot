@@ -19,7 +19,7 @@ enum EyePattern : uint8_t {
   EYES_BLINK_FAST,   // os dois piscando a 250 ms — pensando (PROCESSING)
   EYES_BREATHE,      // respiração lenta, os dois juntos — vivo (IDLE)
   EYES_ALT_SLOW,     // alterna esq/dir a 800 ms — "me configure" (PROVISIONING)
-  EYES_ALT_FAST,     // alterna esq/dir a 150 ms — "falando" (RESPONDING)
+  EYES_TALK,         // acesos, piscada dupla sincronizada + pausa — falando (RESPONDING)
 };
 
 /** Configura os dois canais LEDC. Chamar logo depois de uiInitLeds(). */

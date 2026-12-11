@@ -102,7 +102,7 @@ void updateLEDs() {
 
     case STATE_RESPONDING:
       setAllLEDs(CRGB(0, 255, 68));
-      eyesSetPattern(EYES_ALT_FAST);
+      eyesSetPattern(EYES_TALK);
       break;
   }
   eyesTick();

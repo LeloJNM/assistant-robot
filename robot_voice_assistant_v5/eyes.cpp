@@ -8,7 +8,9 @@
 #define EYES_BLINK_SLOW_MS   500
 #define EYES_BLINK_FAST_MS   250
 #define EYES_ALT_SLOW_MS     800
-#define EYES_ALT_FAST_MS     150
+#define EYES_TALK_CLOSED_MS  110    // olho fechado em cada piscada da dupla
+#define EYES_TALK_GAP_MS     140    // aberto entre as duas piscadas
+#define EYES_TALK_PERIOD_MS  2200   // ciclo inteiro; o resto é a pausa de olhos abertos
 #define EYES_BREATHE_MS      3000   // ciclo completo (inspira + expira)
 #define EYES_FADE_STEP_MS    15
 
@@ -61,12 +63,21 @@ void eyesTick() {
       break;
     }
 
-    case EYES_ALT_SLOW:
-    case EYES_ALT_FAST: {
-      const unsigned long half = (currentPattern == EYES_ALT_SLOW)
-                                   ? EYES_ALT_SLOW_MS : EYES_ALT_FAST_MS;
-      const bool leftOn = ((t / half) % 2) == 0;
+    case EYES_ALT_SLOW: {
+      const bool leftOn = ((t / EYES_ALT_SLOW_MS) % 2) == 0;
       eyesSet(leftOn ? EYE_DUTY_MAX : 0, leftOn ? 0 : EYE_DUTY_MAX);
+      break;
+    }
+
+    case EYES_TALK: {
+      // Piscada dupla com os dois olhos juntos logo no início do ciclo, depois
+      // pausa aberta. Fase 0 = entrada no estado, então a fala começa piscando.
+      const unsigned long p = t % EYES_TALK_PERIOD_MS;
+      const unsigned long secondStart = EYES_TALK_CLOSED_MS + EYES_TALK_GAP_MS;
+      const bool closed = (p < EYES_TALK_CLOSED_MS) ||
+                          (p >= secondStart && p < secondStart + EYES_TALK_CLOSED_MS);
+      const uint8_t d = closed ? 0 : EYE_DUTY_MAX;
+      eyesSet(d, d);
       break;
     }
 
