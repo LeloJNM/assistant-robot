@@ -37,7 +37,8 @@ function toast(msg, danger = false) {
 async function request(path, method = "GET") {
   let res;
   try {
-    res = await fetch(path, { method });
+    // X-Panel: o painel recusa POSTs sem ele (proteção contra CSRF; ver app.py).
+    res = await fetch(path, { method, headers: { "X-Panel": "1" } });
   } catch {
     throw new Error("Sem conexão com o painel.");
   }

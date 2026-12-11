@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from launcher.services import ServiceSpec, default_specs
-from launcher.supervisor import Supervisor, http_ok
+from launcher.supervisor import Supervisor, http_ok, kill_tree
 
 FAKE = Path(__file__).with_name("fake_service.py")
 
@@ -84,8 +84,7 @@ def test_service_already_up_is_external_and_not_spawned(make_sup):
         assert snap["state"] == "externo"
         assert snap["own"] is False and snap["pid"] is None
     finally:
-        outside.kill()
-        outside.wait()
+        kill_tree(outside)  # o python do venv é um lançador: mata a árvore
 
 
 def test_spawned_service_goes_from_starting_to_up(make_sup):
@@ -130,8 +129,7 @@ def test_external_service_that_goes_down_turns_red_and_start_reopens_it(make_sup
     sup.start("ollama")
     sup.start_monitor()
     assert state(sup, "ollama") == "externo"
-    outside.kill()
-    outside.wait()
+    kill_tree(outside)
     assert wait_for(lambda: state(sup, "ollama") == "caiu")
     sup.restart("ollama")
     assert wait_for(lambda: state(sup, "ollama") == "no ar")
@@ -159,8 +157,7 @@ def test_stop_external_service_is_refused(make_sup):
             sup.stop("ollama")
         assert http_ok(f"http://127.0.0.1:{port}/health")
     finally:
-        outside.kill()
-        outside.wait()
+        kill_tree(outside)  # o python do venv é um lançador: mata a árvore
 
 
 def test_missing_executable_stays_stopped_with_error(make_sup, tmp_path):
@@ -209,8 +206,7 @@ def test_shutdown_kills_own_tree_but_not_external_nor_detached_apps(make_sup):
         assert http_ok(f"http://127.0.0.1:{ext_port}/health")
         assert http_ok(f"http://127.0.0.1:{app_port}/health")
     finally:
-        outside.kill()
-        outside.wait()
+        kill_tree(outside)  # o python do venv é um lançador: mata a árvore
         if tray_pid:
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(tray_pid)], capture_output=True)
 
@@ -273,3 +269,74 @@ def test_health_check_access_lines_stay_out_of_the_log(make_sup, tmp_path):
     assert any("coração" in l for l in sup.logs("stt"))
     assert not any("GET /health" in l for l in sup.logs("stt"))
     assert "GET /health" not in (tmp_path / "logs" / "stt.log").read_text(encoding="utf-8")
+
+
+def _spawn_count(sup, name):
+    return sum("aberto pelo painel" in l for l in sup.logs(name))
+
+
+def test_start_racing_shutdown_spawns_nothing(make_sup):
+    """Revisão I1: um start() em andamento (health check de ~2 s) não pode abrir um
+    processo depois que o shutdown fechou o Job: ele ficaria órfão."""
+    import threading
+    port = free_port()
+
+    def slow_down(url):
+        time.sleep(0.6)
+        return False
+
+    sup = make_sup([fake_spec("stt", port)], check=slow_down)
+    t = threading.Thread(target=sup.start, args=("stt",))
+    t.start()
+    time.sleep(0.1)
+    sup.shutdown()
+    t.join()
+    assert _spawn_count(sup, "stt") == 0
+    time.sleep(1.0)
+    assert not http_ok(f"http://127.0.0.1:{port}/health")
+
+
+def test_concurrent_starts_open_a_single_process(make_sup):
+    """Revisão I2: o Iniciar clicado enquanto o start_all ainda confere o serviço
+    não pode abrir uma segunda cópia (o modelo carregaria duas vezes na GPU)."""
+    import threading
+    port = free_port()
+    calls = {"n": 0}
+
+    def slow_check(url):
+        calls["n"] += 1
+        time.sleep(0.4)
+        return http_ok(url)
+
+    sup = make_sup([fake_spec("stt", port)], check=slow_check, poll_interval=60)
+    ts = [threading.Thread(target=sup.start, args=("stt",)) for _ in range(2)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert _spawn_count(sup, "stt") == 1
+
+
+def test_stale_health_result_does_not_turn_a_stopped_service_red(make_sup):
+    """Revisão I3: um check colhido antes do Parar e aplicado depois não pode
+    deixar o card como externo/caiu."""
+    import threading
+    port = free_port()
+    sup = make_sup([fake_spec("stt", port)], poll_interval=60)
+    sup.start("stt")
+    assert wait_for(lambda: http_ok(f"http://127.0.0.1:{port}/health"))
+
+    def slow_true(url):
+        time.sleep(0.8)
+        return True
+
+    sup._check = slow_true
+    t = threading.Thread(target=sup.tick)
+    t.start()
+    time.sleep(0.1)
+    sup._check = http_ok
+    sup.stop("stt")
+    t.join()
+    assert state(sup, "stt") == "parado"
+    sup.tick()
+    assert state(sup, "stt") == "parado"

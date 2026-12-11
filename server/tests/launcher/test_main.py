@@ -30,7 +30,7 @@ def test_first_instance_serves_on_loopback_and_wires_exit(monkeypatch, tmp_path)
     # O botão "Encerrar painel" (POST /api/shutdown) para o uvicorn.
     from fastapi.testclient import TestClient
     app = server.config.app
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1:8090", headers={"X-Panel": "1"})
     client.post("/api/shutdown")
     assert server.should_exit is True
 

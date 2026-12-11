@@ -73,6 +73,10 @@ class _Service:
         self.up_since: float | None = None
         self.ever_up = False   # respondeu desde que foi aberto (ou visto, se externo)
         self.stopping = False
+        # Uma ação por vez em cada serviço (dois "Iniciar" não abrem duas cópias).
+        self.op = threading.RLock()
+        # Muda a cada abertura/parada: um health check colhido antes é descartado.
+        self.gen = 0
 
 
 class Supervisor:
@@ -138,61 +142,75 @@ class Supervisor:
         with self._lock:
             if self._closed:
                 return
+            # Depois disto nenhum _spawn abre processo (ele confere _closed sob o lock).
             self._closed = True
+            victims = []
+            for svc in self._svc.values():
+                if svc.own and svc.proc is not None and not svc.spec.detached_app:
+                    svc.stopping, svc.state = True, PARADO
+                    svc.gen += 1
+                    victims.append(svc.proc)
         self._stop_evt.set()
-        for svc in self._svc.values():
-            if svc.own and svc.proc is not None and not svc.spec.detached_app:
-                svc.stopping = True
-                kill_tree(svc.proc)
-                svc.state = PARADO
+        for proc in victims:
+            kill_tree(proc)
         self._job.close()
 
     # ── Ações por serviço ──────────────────────────────────────────────────
     def start(self, name: str) -> None:
         svc = self._svc[name]
         self.start_monitor()
-        with self._lock:
-            if svc.proc is not None and svc.proc.poll() is None:
-                return  # já aberto pelo painel
-        if self._check(svc.spec.health_url):
+        with svc.op:
             with self._lock:
-                svc.own, svc.proc = False, None
-                svc.state, svc.error, svc.ever_up = EXTERNO, None, True
-                svc.up_since = svc.up_since or time.monotonic()
-            return
-        cmd = svc.spec.cmd
-        if not cmd or not Path(cmd[0]).exists():
+                if self._closed:
+                    return
+                if svc.proc is not None and svc.proc.poll() is None:
+                    return  # já aberto pelo painel
+            if self._check(svc.spec.health_url):
+                with self._lock:
+                    svc.own, svc.proc = False, None
+                    svc.state, svc.error, svc.ever_up = EXTERNO, None, True
+                    svc.up_since = svc.up_since or time.monotonic()
+                    svc.gen += 1
+                return
+            cmd = svc.spec.cmd
+            if not cmd or not Path(cmd[0]).exists():
+                with self._lock:
+                    svc.state = PARADO
+                    svc.error = f"não instalado: {cmd[0] if cmd else '(sem comando)'}"
+                return
             with self._lock:
-                svc.state = PARADO
-                svc.error = f"não instalado: {cmd[0] if cmd else '(sem comando)'}"
-            return
-        with self._lock:
-            self._spawn(svc)
+                if self._closed:
+                    return  # o painel fechou durante o health check
+                self._spawn(svc)
 
     def stop(self, name: str) -> None:
         svc = self._svc[name]
-        with self._lock:
-            if not svc.own or svc.proc is None:
-                if svc.state in (EXTERNO, NO_AR):
-                    raise PermissionError(f"{name} foi aberto fora do painel")
-                svc.state = PARADO
-                return
-            svc.stopping = True
-            proc = svc.proc
-        kill_tree(proc)
-        with self._lock:
-            svc.proc, svc.own = None, False
-            svc.state, svc.up_since, svc.ever_up = PARADO, None, False
-            svc.stopping = False
+        with svc.op:
+            with self._lock:
+                if not svc.own or svc.proc is None:
+                    if svc.state in (EXTERNO, NO_AR):
+                        raise PermissionError(f"{name} foi aberto fora do painel")
+                    svc.state = PARADO
+                    return
+                svc.stopping = True
+                svc.gen += 1
+                proc = svc.proc
+            kill_tree(proc)
+            with self._lock:
+                svc.proc, svc.own = None, False
+                svc.state, svc.up_since, svc.ever_up = PARADO, None, False
+                svc.stopping = False
+                svc.gen += 1
 
     def restart(self, name: str) -> None:
         svc = self._svc[name]
-        with self._lock:
-            if not svc.own and svc.state == EXTERNO:
-                raise PermissionError(f"{name} foi aberto fora do painel")
-        if svc.own:
-            self.stop(name)
-        self.start(name)
+        with svc.op:
+            with self._lock:
+                if not svc.own and svc.state == EXTERNO:
+                    raise PermissionError(f"{name} foi aberto fora do painel")
+            if svc.own:
+                self.stop(name)
+            self.start(name)
 
     # ── Leitura ────────────────────────────────────────────────────────────
     def snapshot(self) -> list[dict]:
@@ -236,8 +254,10 @@ class Supervisor:
         except OSError as e:
             svc.state, svc.error = CAIU, f"não abriu: {e}"
             return
-        if not spec.detached_app:
-            self._job.assign(proc)
+        if not spec.detached_app and not self._job.assign(proc):
+            self._log(svc, "[painel] aviso: o processo não entrou no Job; se o painel for "
+                           "morto à força, ele pode ficar aberto")
+        svc.gen += 1
         svc.proc, svc.own = proc, True
         svc.state, svc.error, svc.up_since, svc.ever_up = SUBINDO, None, None, False
         svc.stopping = False
@@ -271,11 +291,14 @@ class Supervisor:
         """Uma passada de health em todos os serviços, em paralelo (no Windows, uma
         porta fechada leva ~2 s para recusar a conexão)."""
         svcs = list(self._svc.values())
+        with self._lock:
+            gens = [s.gen for s in svcs]
         with ThreadPoolExecutor(max_workers=len(svcs) or 1) as ex:
             results = list(ex.map(lambda s: self._check(s.spec.health_url), svcs))
-        for svc, healthy in zip(svcs, results):
+        for svc, gen, healthy in zip(svcs, gens, results):
             with self._lock:
-                if svc.stopping or self._closed:
+                # Abriu ou parou durante o check: o resultado é de outro processo.
+                if svc.stopping or self._closed or svc.gen != gen:
                     continue
                 self._apply(svc, healthy)
 

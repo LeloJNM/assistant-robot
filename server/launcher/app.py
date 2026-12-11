@@ -11,10 +11,11 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 HOST = "127.0.0.1"
 PORT = 8090
@@ -23,6 +24,12 @@ PWA_STATIC = Path(__file__).resolve().parent.parent / "app" / "static"
 PWA_CSS = PWA_STATIC / "styles.css"
 STT_HEALTH = "http://127.0.0.1:8001/health"
 ACTIONS = ("start", "stop", "restart")
+# Ouvir só em 127.0.0.1 não basta: uma página de outro site aberta no navegador ainda
+# alcança o painel. Contra DNS rebinding, só aceita os Hosts locais. Contra CSRF, os
+# POSTs exigem o cabeçalho X-Panel (outra origem só o manda depois de um preflight de
+# CORS, que o painel não libera) e uma Origin, quando vem, tem de ser a do painel.
+ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+ALLOWED_ORIGINS = {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}
 
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -71,6 +78,16 @@ def create_app(
 
     app = FastAPI(title="Painel de serviços do robô", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def csrf_guard(request: Request, call_next):
+        if request.method not in ("GET", "HEAD"):
+            origin = request.headers.get("origin")
+            if request.headers.get("x-panel") != "1" or (origin and origin not in ALLOWED_ORIGINS):
+                return JSONResponse({"detail": "pedido recusado (só a página do painel)"}, 403)
+        return await call_next(request)
+
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
 
     def _one(name: str) -> dict:
         for s in supervisor.snapshot():

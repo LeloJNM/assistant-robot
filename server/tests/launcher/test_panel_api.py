@@ -47,7 +47,8 @@ def ctx():
     exits = []
     app = panel.create_app(sup, info_provider=lambda: {"lan_ip": "192.168.0.3"},
                            on_exit=lambda: exits.append(1))
-    with TestClient(app) as client:
+    # Como o navegador do painel: Host 127.0.0.1:8090 e o cabeçalho X-Panel nos POSTs.
+    with TestClient(app, base_url="http://127.0.0.1:8090", headers={"X-Panel": "1"}) as client:
         yield client, sup, exits
     assert sup.shut  # o lifespan encerra o supervisor
 
@@ -145,3 +146,35 @@ def test_pwa_icon_is_served(ctx):
     client, _, _ = ctx
     r = client.get("/icons/icon-192.png")
     assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+
+
+def test_post_without_panel_header_is_refused(ctx):
+    """CSRF: um <form> ou fetch no-cors de outro site não manda cabeçalho próprio."""
+    client, sup, exits = ctx
+    raw = TestClient(client.app, base_url="http://127.0.0.1:8090")
+    assert raw.post("/api/shutdown").status_code == 403
+    assert raw.post("/api/services/stt/stop").status_code == 403
+    assert exits == [] and sup.calls == []
+
+
+def test_post_from_another_origin_is_refused(ctx):
+    client, sup, exits = ctx
+    r = client.post("/api/shutdown", headers={"Origin": "http://evil.example"})
+    assert r.status_code == 403 and exits == []
+    ok = client.post("/api/shutdown", headers={"Origin": "http://127.0.0.1:8090"})
+    assert ok.status_code == 200
+
+
+def test_foreign_host_is_refused(ctx):
+    """DNS rebinding: o Host é o domínio do atacante, não 127.0.0.1/localhost."""
+    client, _, _ = ctx
+    evil = TestClient(client.app, base_url="http://rebind.evil.example:8090")
+    assert evil.get("/api/services/stt/logs").status_code == 400
+    assert evil.get("/api/info").status_code == 400
+    local = TestClient(client.app, base_url="http://localhost:8090")
+    assert local.get("/api/services").status_code == 200
+
+
+def test_panel_js_sends_the_panel_header():
+    js = (panel.STATIC_DIR / "panel.js").read_text(encoding="utf-8")
+    assert '"X-Panel": "1"' in js
