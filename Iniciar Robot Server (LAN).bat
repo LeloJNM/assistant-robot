@@ -8,6 +8,7 @@ rem Detalhes em docs\local-models-setup.md.
 set "ROOT=C:\Users\lelo\assistant-robot"
 set "STT_DIR=%ROOT%\server\sidecars\stt"
 set "KOKORO_DIR=%USERPROFILE%\Kokoro-FastAPI"
+set "OLLAMA_APP=%LOCALAPPDATA%\Programs\Ollama\ollama app.exe"
 
 cd /d "%ROOT%\server"
 
@@ -49,20 +50,29 @@ if not errorlevel 1 (
 )
 
 rem -- Ollama (LLM + moderacao) -------------------------------------------------
+rem O app de bandeja (ollama app.exe) sobe o "ollama serve" sozinho.
 call :up http://127.0.0.1:11434/api/version
 if not errorlevel 1 (
   echo [ok]     Ollama no ar em :11434
+) else if exist "%OLLAMA_APP%" (
+  echo [subir]  Ollama: abrindo o app ^(fica na bandeja do Windows^)
+  start "" "%OLLAMA_APP%"
+  set "WAIT_OLLAMA=1"
 ) else (
-  echo [AVISO]  Ollama fora do ar. Abra o app do Ollama ^(ou rode: ollama serve^)
+  echo [AVISO]  Ollama fora do ar e o app nao foi achado em %OLLAMA_APP%
+  echo          Abra o app do Ollama ^(ou rode: ollama serve^)
 )
 
 rem Espera os servicos que acabaram de subir: o servidor confere e aquece
 rem os tres no boot, e um servico ainda carregando sairia como "fora do ar".
 if defined WAIT_STT call :wait http://127.0.0.1:8001/health STT
 if defined WAIT_KOKORO call :wait http://127.0.0.1:8880/health Kokoro
+if defined WAIT_OLLAMA call :wait http://127.0.0.1:11434/api/version Ollama
 
 echo.
 echo Subindo o servidor do robo em 0.0.0.0:8000 ^(janela "servidor"^)...
+rem MDNS_ENABLED: anuncia o servidor na LAN (_robotvoice._tcp) para a ESP com URL "auto".
+set "MDNS_ENABLED=true"
 start "servidor" cmd /k .venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 echo.
@@ -74,9 +84,9 @@ for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "Get-NetIPConf
 )
 echo ============================================================
 echo.
-echo Se a ESP ou o celular nao conectarem, libere a porta 8000 no firewall
-echo (uma vez em cada PC, num terminal de ADMINISTRADOR):
-echo   netsh advfirewall firewall add rule name="Robot Server 8000" dir=in action=allow protocol=TCP localport=8000 profile=private
+rem Firewall: confere (sem admin) as duas regras de entrada; so avisa, nunca cria.
+call :fwrule "Robot Server 8000" "a ESP e o celular nao alcancam o servidor" "protocol=TCP localport=8000"
+call :fwrule "Robot Server mDNS" "a ESP com URL auto nao acha o servidor" "protocol=UDP localport=5353"
 echo A conexao com a rede local (cabo ou Wi-Fi) precisa estar como "Privada" no Windows.
 echo Se o Windows perguntar sobre o python.exe, permita em "Redes privadas"
 echo ^(um bloqueio do python.exe vence a regra da porta; ver docs\local-models-setup.md^).
@@ -85,6 +95,20 @@ echo Para parar: feche as janelas "servidor", "stt" e "kokoro".
 echo Esta janela pode ser fechada.
 pause
 exit /b 0
+
+rem ---------------------------------------------------------------------------
+rem :fwrule NOME MOTIVO "protocol=.. localport=.." -> [ok] se a regra existe e esta ativa;
+rem senao, avisa e mostra o comando para rodar num terminal de ADMINISTRADOR.
+:fwrule
+powershell -NoProfile -Command "if (Get-NetFirewallRule -DisplayName '%~1' -ErrorAction SilentlyContinue | Where-Object { $_.Enabled -eq 'True' -and $_.Action -eq 'Allow' }) { exit 0 } else { exit 1 }"
+if not errorlevel 1 (
+  echo [ok]     Firewall: regra "%~1" ativa
+  exit /b 0
+)
+echo [AVISO]  Firewall: falta a regra "%~1" ^(sem ela, %~2^).
+echo          Rode uma vez, num terminal de ADMINISTRADOR:
+echo          netsh advfirewall firewall add rule name="%~1" dir=in action=allow %~3 profile=private
+exit /b 1
 
 rem ---------------------------------------------------------------------------
 rem :up URL -> errorlevel 0 se o servico respondeu (HTTP 2xx) em ate 2 s

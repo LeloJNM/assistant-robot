@@ -195,8 +195,8 @@ Dê um duplo clique em **`Iniciar Robot Server (LAN).bat`**, na raiz do repo. El
 
 1. sobe o sidecar de STT (janela `stt`) e o Kokoro nativo (janela `kokoro`, de
    `%USERPROFILE%\Kokoro-FastAPI`), se ainda não estiverem no ar;
-2. confere o Ollama e avisa se ele estiver fora do ar (abra o app do Ollama);
-3. espera o STT e o Kokoro responderem (até 120 s), para o boot do servidor já encontrá-los e
+2. abre o app do Ollama (bandeja do Windows) se ele estiver fechado;
+3. espera o STT, o Kokoro e o Ollama responderem (até 120 s cada), para o boot do servidor já encontrá-los e
    aquecer tudo;
 4. sobe o servidor em `0.0.0.0:8000` (janela `servidor`) e imprime o endereço na rede local,
    por exemplo `http://192.168.0.3:8000`.
@@ -204,6 +204,18 @@ Dê um duplo clique em **`Iniciar Robot Server (LAN).bat`**, na raiz do repo. El
 Na ESP, ponha esse endereço como URL do servidor no portal de configuração. O painel fica em
 `http://<ip>:8000/app`. Se aparecerem dois endereços (uma VPN como o Radmin também tem gateway),
 use o da rede local (cabo ou Wi-Fi), normalmente `192.168.x.x`.
+
+**URL `auto` (mDNS).** O `.bat` sobe o servidor com `MDNS_ENABLED=true`, e ele se anuncia na LAN
+como `_robotvoice._tcp`. No portal da ESP dá para pôr só `auto` no lugar do endereço: no boot ela
+procura o servidor, guarda o último IP achado e usa esse IP se a busca falhar. Também vale um host
+`.local` (ex.: `http://meu-pc.local:8000`). A busca só acontece no boot: se o IP do PC mudar com o
+robô ligado, reinicie o robô. Se uma VPN ficar com a rota padrão e o servidor anunciar o IP errado
+(aparece na linha `[MDNS]` do log), ponha `MDNS_ADVERTISE_IP=192.168.x.x` no `server/.env`. O mDNS
+usa UDP 5353. Se a ESP não achar o servidor, libere a porta num terminal de administrador:
+
+```powershell
+netsh advfirewall firewall add rule name="Robot Server mDNS" dir=in action=allow protocol=UDP localport=5353 profile=private
+```
 
 **Firewall (uma vez em cada PC que for servidor, num terminal de administrador).** Sem isso, a
 ESP e o celular não alcançam a porta 8000. A regra fica no Windows daquele PC: num PC novo, ou

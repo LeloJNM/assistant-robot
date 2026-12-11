@@ -40,6 +40,7 @@
 #include "eyes.h"
 #include "battery.h"
 #include "provisioning.h"
+#include "discovery.h"
 
 /* ======================= FALHA FATAL ======================= */
 
@@ -95,8 +96,6 @@ void setup() {
   showBootStage(CRGB::Cyan, 3);
   Serial.println("[BOOT] Stage 3/6: Connecting to WiFi...");
 
-  parseServerUrl(cfg.serverUrl.c_str());
-
   // Os três gatilhos do PROVISIONING. runProvisioningPortal() nunca retorna: ou o
   // usuário salva a config pelo celular (e o device reinicia), ou o AP fica no ar.
 
@@ -132,6 +131,10 @@ void setup() {
       delay(2000);
     }
   }
+
+  // Depois do Wi-Fi (o mDNS precisa de rede): "auto" ou host ".local" viram
+  // http://<ip>:<porta> (item 2.7, T16). Uma URL comum passa sem mudança.
+  parseServerUrl(resolveServerUrl(cfg.serverUrl).c_str());
 
   /* ====== STAGE 4: Pareamento (4 LEDs amarelo) ====== */
   showBootStage(CRGB(255, 200, 0), 4);
