@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Serviços — Robô Tutor</title>
+  <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e0f13" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <!-- O mesmo styles.css da PWA (server/app/static), servido pelo painel. -->
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="meter-mark meter-mark-sm" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+      <span class="brand-name">Robô Tutor · serviços</span>
+    </div>
+    <div class="topbar-actions">
+      <button id="theme-toggle" class="btn btn-ghost btn-icon" type="button"
+              title="Alternar tema" aria-label="Alternar tema claro/escuro">
+        <span class="theme-icon"></span>
+      </button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="info-card" aria-labelledby="info-title">
+      <p id="info-title" class="eyebrow">Na rede local</p>
+      <dl id="info" class="info-list" aria-busy="true">
+        <div><dt class="field-label">ESP</dt><dd id="info-esp" class="mono field-value">—</dd></div>
+        <div><dt class="field-label">Painel admin</dt><dd class="field-value"><a id="info-admin" class="mono" href="#">—</a></dd></div>
+        <div><dt class="field-label">STT</dt><dd id="info-stt" class="mono field-value">—</dd></div>
+        <div><dt class="field-label">LLM</dt><dd id="info-llm" class="mono field-value">—</dd></div>
+        <div><dt class="field-label">Moderação</dt><dd id="info-mod" class="mono field-value">—</dd></div>
+        <div><dt class="field-label">Voz (TTS)</dt><dd id="info-voice" class="mono field-value">—</dd></div>
+      </dl>
+    </section>
+
+    <div class="list-head">
+      <h2 class="section-title">Serviços</h2>
+      <button id="panel-exit" class="btn btn-ghost btn-sm" type="button">Encerrar painel</button>
+    </div>
+    <div id="svc-grid" class="device-grid" aria-busy="true"></div>
+  </main>
+
+  <script src="panel.js"></script>
+</body>
+</html>
