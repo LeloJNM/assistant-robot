@@ -33,11 +33,11 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 
 | | |
 |---|---|
-| **Parte atual** | PARTE 5 **concluída** (mDNS), aguardando merge do usuário. PARTES 1–4 mergeadas (até o PR #7). Próxima: PARTE 6 (painel de serviços no navegador); depois a PARTE 7 (verificação final, com a placa). Bench futuro com LLMs de até 16 GB: ver o fim da PARTE 4 |
-| **Última task concluída** | T16 (mDNS) |
-| **Branch / PR** | PARTE 5: branch `feat/2.7-parte-5`, PR #8 (https://github.com/LeloJNM/assistant-robot/pull/8), aguardando merge do usuário. PARTE 4: PR #4 (mergeado). PARTE 3: PR #3 (mergeado). PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
+| **Parte atual** | PARTE 6 **concluída** (painel de serviços no navegador), branch `feat/2.7-parte-6`, aguardando merge do usuário. PARTES 1–5 mergeadas (até o PR #8). Depois: a PARTE 7 (verificação final, com a placa). Bench futuro com LLMs de até 16 GB: ver o fim da PARTE 4 |
+| **Última task concluída** | T20 (documentação do painel) |
+| **Branch / PR** | PARTE 6: branch `feat/2.7-parte-6`, PR #9 (https://github.com/LeloJNM/assistant-robot/pull/9), aguardando merge do usuário. PARTE 5: PR #8 (mergeado). PARTE 4: PR #4 (mergeado). PARTE 3: PR #3 (mergeado). PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
-| **Próximo passo** | PARTE 6 (T17–T20: painel de serviços) |
+| **Próximo passo** | PARTE 7 (verificação final, com a placa) |
 | **Bloqueios do usuário** | Nenhum. Ver "Já disponível no PC" logo abaixo. |
 
 ### Já disponível no PC (levantado em 2026-12-10)
@@ -486,7 +486,7 @@ que coordena os serviços e mostra o estado deles.
 - fechar o Ollama deixa o card dele vermelho, e o botão "Reiniciar" o traz de volta;
 - fechar o painel encerra só o que ele próprio abriu.
 
-- [ ] **T17. Supervisor de serviços** (`server/launcher/`, roda no venv do servidor)
+- [x] **T17. Supervisor de serviços** (`server/launcher/`, roda no venv do servidor)
   - Um serviço só é aberto pelo supervisor se não estiver no ar. Os comandos, os diretórios e as
     variáveis vêm do `Iniciar Robot Server (LAN).bat`:
     - STT: sidecar no `.venv-stt`, `:8001`;
@@ -501,7 +501,12 @@ que coordena os serviços e mostra o estado deles.
     motivo da espera da T10 continua valendo).
   - Ao sair, encerra só os processos que o próprio supervisor abriu.
   - TDD com processos falsos (scripts Python mínimos), sem GPU.
-- [ ] **T18. API e página do painel**
+  - **Feito:** `server/launcher/` (`services.py`, `supervisor.py` e `winjob.py`), com 13 testes em
+    `tests/launcher/test_supervisor.py` (pytest 253 passed). Os filhos entram num Job Object do
+    Windows com KILL_ON_JOB_CLOSE, então matar o painel mata a árvore. O Ollama (app de bandeja)
+    fica fora do Job e continua aberto quando o painel fecha. Os health checks rodam em paralelo:
+    no Windows, uma porta fechada leva 2 s para recusar a conexão.
+- [x] **T18. API e página do painel**
   - Ouve só em `127.0.0.1:8090`: a página tem botões de reiniciar e não pode ficar exposta na LAN.
   - `GET /api/services` (estado, porta, PID, uptime), `POST /api/services/{nome}/restart|stop|start` e
     `GET /api/services/{nome}/logs` (atualização por polling a cada ~1 s).
@@ -511,13 +516,28 @@ que coordena os serviços e mostra o estado deles.
       (`/health` do STT e `.env`) e um link para o painel `/app`.
   - Visual: seguir o `server/app/static/` (cores, tipografia e componentes da PWA). Rodar
     `ui-consistency:finding-patterns` antes de escrever a página e `ui-consistency:verifying` no fim.
-- [ ] **T19. Novo atalho de um clique**
+  - **Feito:** `server/launcher/app.py` e `server/launcher/static/` (`index.html`, `panel.js` e
+    `panel.css`). A página reusa o `styles.css` e os ícones da PWA, servidos pelo próprio painel,
+    e tem 15 testes em `tests/launcher/test_panel_api.py`. Smoke no Edge headless com serviços
+    falsos (subindo → no ar, não instalado, externo, caiu → Reiniciar). ui-consistency: a
+    calibração achou a diferença plantada (cor literal no lugar do token), e o checker da página
+    real apontou 12 diferenças, todas corrigidas. Na reconferência, não sobrou diferença.
+- [x] **T19. Novo atalho de um clique**
   - `Iniciar Robot Server (painel).bat` sobe o supervisor com `pythonw`, sem janela, e abre o navegador
     em `http://127.0.0.1:8090`.
   - O `.bat (LAN)` atual fica como plano B.
-- [ ] **T20. Documentação**
+  - **Feito:** o `.bat` só roda `pythonw -m launcher`. O `server/launcher/__main__.py` abre o
+    navegador quando o painel está no ar e, se a 8090 já estiver ocupada, só abre o navegador.
+    Sem console, o stdout vai para `server/logs/painel.log`. 5 testes em `tests/launcher/test_main.py`.
+    **Rodado de verdade (2026-12-11):** nenhuma janela; STT, Kokoro e servidor "no ar" e Ollama
+    "externo" em ~30 s. Matar o processo Python do STT → "caiu" → Reiniciar → "no ar" em ~16 s.
+    "Encerrar painel" fechou os 3 e deixou o Ollama. Matar o painel à força (como o Gerenciador de
+    Tarefas) derrubou os 3 pelo Job Object, sem órfãos.
+- [x] **T20. Documentação**
   - Uma seção "Painel" em `docs/local-models-setup.md`.
   - Como achar os logs e o que fazer quando um card fica vermelho.
+  - **Feito:** seção 6 de `docs/local-models-setup.md` (estados, botões, logs, card vermelho,
+    encerramento e Job Object).
 
 **Review Focus da parte** (o que os testes não pegam):
 1. Um processo filho órfão quando o painel é morto pelo Gerenciador de Tarefas: usar um Job Object do
@@ -525,6 +545,23 @@ que coordena os serviços e mostra o estado deles.
 2. Duas instâncias do painel ao mesmo tempo: a porta 8090 ocupada deve levar a "já está aberto",
    abrindo o navegador.
 3. Logs com acentos (UTF-8 no Windows: `PYTHONUTF8=1`).
+
+**Check-in com o usuário (PARTE 6).**
+- `pytest` com 281 passed (base: 240; 41 testes novos em `tests/launcher/`: supervisor, API, entrada).
+- **Rodado de verdade com o `.bat (painel)`:** nenhuma janela; os 4 serviços verdes em ~30–40 s
+  (Ollama "externo"). Matar o Python do STT deixou o card "caiu"; o Reiniciar o trouxe de volta.
+  "Encerrar painel" fechou STT, Kokoro e servidor e deixou o Ollama. Matar o painel à força
+  derrubou os 3 pelo Job Object, sem órfãos.
+- ui-consistency: a calibração achou a diferença plantada; o checker real apontou 12 diferenças,
+  todas corrigidas, e a reconferência não achou mais nenhuma.
+- Revisão final (subagente): 0 Critical e 4 Important, todos corrigidos com teste:
+  - um start() que terminava depois do shutdown abria um processo órfão;
+  - dois "Iniciar" abriam duas cópias (VRAM);
+  - um health check velho deixava o card vermelho depois de "Parar";
+  - CSRF e DNS rebinding na API de 127.0.0.1 (também apontado pela revisão de segurança
+    automática): agora só os Hosts locais, e os POSTs exigem `X-Panel` e a Origin do painel.
+- **Falta (PARTE 7, usuário):** fechar o Ollama pela bandeja com o painel aberto e conferir o
+  vermelho → Iniciar. Rodei a queda com o STT, para não fechar o app do usuário.
 
 ---
 
@@ -646,6 +683,17 @@ que coordena os serviços e mostra o estado deles.
 - 2026-12-11: **nova PARTE 6, o painel de serviços no navegador** (pedido do usuário): substitui as
   várias janelas de terminal. O usuário escolheu uma página no navegador (e não uma tela no terminal
   nem um app de janela) e pôs a fase antes da verificação final, que virou a PARTE 7.
+- 2026-12-11 (T17): o painel não mata o que não abriu. Parar/Reiniciar num serviço "externo"
+  no ar é recusado (409); depois que ele cai, o "Iniciar" do painel o abre. O Ollama aberto pelo
+  painel fica fora do Job e continua na bandeja quando o painel fecha. Sem arquivo de PIDs: o Job
+  Object com KILL_ON_JOB_CLOSE cobre o painel morto à força.
+- 2026-12-11 (T17): os health checks rodam em paralelo: no Windows, uma porta fechada leva ~2 s
+  para recusar a conexão. As linhas de acesso dos health checks que deram certo ficam fora do log.
+- 2026-12-11 (T18): a página reusa o `styles.css` e os ícones da PWA (servidos pelo painel).
+  Novidades em relação à PWA: o bloco "Na rede local" num cartão, e um toast único depois de 3
+  falhas seguidas de consulta (com o painel fechado, os cards ficariam verdes para sempre).
+- 2026-12-11 (T19): quem abre o navegador é o `__main__`, não o `.bat`; numa 2ª instância, ele só
+  abre o navegador. Com `pythonw`, o stdout vai para `server/logs/painel.log`.
 - 2026-12-11: **PARTE 4 replanejada** como benchmark PC × Kaggle (opção B, aprovada pelo usuário):
   A0/A1/A2 nos dois lados e K1/K2 (Cohere 2B + LLM maior) só no Kaggle. O Kaggle **não** vira
   servidor do robô (túnel desaconselhado pelos termos e contra a versão offline). Tasks T11–T15.

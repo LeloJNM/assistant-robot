@@ -251,3 +251,55 @@ Se aparecer alguma, remova-a em `wf.msc` (Regras de Entrada) e suba o servidor d
 
 Para parar, feche as janelas `servidor`, `stt` e `kokoro`. Se um serviço cair, a janela dele
 continua aberta e mostra o erro.
+
+## 6. Painel de serviços (sem janelas de terminal)
+
+Dê um duplo clique em **`Iniciar Robot Server (painel).bat`**, na raiz do repo. Ele abre o painel
+sem console (`pythonw`), e o painel abre o navegador em **`http://127.0.0.1:8090`**. O painel faz
+o mesmo que o `.bat (LAN)`: abre o STT, o Kokoro e o Ollama se não estiverem no ar, espera os três
+responderem e só então abre o servidor em `0.0.0.0:8000` com `MDNS_ENABLED=true`. A diferença é
+que nenhuma janela de terminal fica aberta.
+
+O painel ouve **só neste PC** (`127.0.0.1`), porque tem botões de reiniciar. Pelo celular, use o
+painel admin de sempre, em `http://<ip>:8000/app`. Se o painel já estiver aberto, um novo duplo
+clique só abre o navegador nele.
+
+**A página.** No topo aparecem o endereço da ESP na rede local (o mesmo IP que o mDNS anuncia), o
+link do painel admin e o modelo de cada etapa. Abaixo, há um card por serviço, atualizado a cada
+1 s:
+
+| Estado | O que quer dizer |
+|---|---|
+| ● No ar | aberto pelo painel e respondendo |
+| ● Externo | já estava no ar quando o painel abriu (ex.: o Ollama da bandeja). O painel não o fecha |
+| ◐ Subindo | aberto, o modelo ainda está carregando |
+| ✕ Caiu | o processo saiu ou parou de responder. O card fica vermelho |
+| ○ Parado | não está rodando. "não instalado" aparece quando falta o venv ou o app |
+
+Os botões **Reiniciar**, **Parar** e **Iniciar** agem só no que o painel abriu. Num serviço
+"Externo", feche-o por onde ele foi aberto (o Ollama, pela bandeja); depois disso, o **Iniciar**
+do painel o abre de novo.
+
+**Logs.** Cada card tem um "Log" que se expande (as últimas 200 linhas). Os arquivos completos ficam
+em `server\logs\<serviço>.log` (`stt`, `kokoro` e `server`), e os do próprio painel em
+`server\logs\painel.log`. O Ollama escreve o log dele em `%LOCALAPPDATA%\Ollama\server.log`, e o
+card mostra esse arquivo. As linhas dos health checks que deram certo (`GET /health ... 200`) ficam
+de fora, porque seriam uma por segundo.
+
+**Card vermelho ("Caiu").**
+1. Abra o "Log" do card e leia as últimas linhas: o erro costuma estar lá (falta de VRAM ou de RAM,
+   porta ocupada, um modelo que não baixou).
+2. Clique em **Reiniciar**.
+3. Se cair de novo, rode o serviço à mão, como em "Conferir" das seções 1 a 3, para ver o erro
+   inteiro. O `.bat (LAN)` também serve de plano B: ele abre cada serviço numa janela visível.
+
+Um card "Parado" com "não instalado" indica que falta o venv do serviço (seções 2 e 3) ou o app do
+Ollama.
+
+**Fechar.** O botão **Encerrar painel** fecha os serviços que o painel abriu e o próprio painel. O
+Ollama continua na bandeja. Se o painel for morto pelo Gerenciador de Tarefas, o Windows fecha
+junto o STT, o Kokoro e o servidor (eles ficam num Job Object do painel), e nenhum processo fica
+órfão segurando a porta ou a VRAM.
+
+O firewall e o perfil de rede "Privada" da seção 5 continuam valendo: o painel não os confere.
+Para conferir, rode o `.bat (LAN)` uma vez (ele só avisa, nunca cria regras).

@@ -1,0 +1,46 @@
+/* Painel de serviços (item 2.7, PARTE 6). Só o que o styles.css da PWA não tem;
+   cores e superfícies sempre pelos tokens de lá. */
+
+/* ── Endereço e modelos ── */
+.info-card {
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: 18px; margin-bottom: 28px;
+}
+.info-list {
+  margin: 10px 0 0; display: grid; gap: 10px 20px;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+.info-list div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.info-list dd { margin: 0; overflow-wrap: anywhere; }  /* tipo: .field-label / .field-value */
+.info-list a { color: var(--accent); }
+.info-list a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+/* ── Card de serviço (visual do .device-card, mas não é clicável) ── */
+.svc-card {
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow);
+  display: flex; flex-direction: column; gap: 14px; min-width: 0;
+}
+.svc-card.is-down { border-color: var(--danger); }
+.svc-msg { margin: 0; }
+.svc-note { margin: 0; color: var(--muted); font-size: .82rem; }
+.svc-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Nos cards os botões ficam desabilitados por estado (não só durante um pedido). */
+.svc-actions .btn:disabled { opacity: .5; cursor: not-allowed; }
+.svc-actions .btn-ghost:disabled:hover { background: var(--surface); }
+.svc-card .card-meta { flex-wrap: wrap; }
+
+/* Estado: pílula .badge da PWA, com texto + símbolo (não só cor). */
+.badge-ok { background: color-mix(in srgb, var(--signal) 16%, transparent); color: var(--signal); }
+.badge-danger { background: var(--danger-soft); color: var(--danger); }
+.svc-card .badge { white-space: nowrap; flex: none; }
+
+/* ── Log ── */
+.svc-log summary { cursor: pointer; color: var(--muted); font-size: .88rem; font-weight: 600; }
+.svc-log summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.svc-log pre {
+  margin: 8px 0 0; max-height: 280px; overflow: auto;
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm);
+  padding: 10px; font-size: .82rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
+}

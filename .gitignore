@@ -12,6 +12,8 @@ server/data/
 # não em server/data/ — ver prd.md §14 item 9. Contém secrets de pareamento.
 data/
 server/scripts/output/
+# Logs do painel de serviços (item 2.7, PARTE 6)
+server/logs/
 **/__pycache__/
 *.pyc
 .pytest_cache/
