@@ -33,11 +33,11 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 
 | | |
 |---|---|
-| **Parte atual** | PARTE 6 **em andamento** (painel de serviços no navegador), branch `feat/2.7-parte-6`. PARTES 1–5 mergeadas (até o PR #8). Depois: a PARTE 7 (verificação final, com a placa). Bench futuro com LLMs de até 16 GB: ver o fim da PARTE 4 |
-| **Última task concluída** | T17 (supervisor de serviços) |
-| **Branch / PR** | PARTE 5: branch `feat/2.7-parte-5`, PR #8 (https://github.com/LeloJNM/assistant-robot/pull/8), aguardando merge do usuário. PARTE 4: PR #4 (mergeado). PARTE 3: PR #3 (mergeado). PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
+| **Parte atual** | PARTE 6 **concluída** (painel de serviços no navegador), branch `feat/2.7-parte-6`, aguardando merge do usuário. PARTES 1–5 mergeadas (até o PR #8). Depois: a PARTE 7 (verificação final, com a placa). Bench futuro com LLMs de até 16 GB: ver o fim da PARTE 4 |
+| **Última task concluída** | T20 (documentação do painel) |
+| **Branch / PR** | PARTE 6: branch `feat/2.7-parte-6`, PR: (a abrir). PARTE 5: PR #8 (mergeado). PARTE 4: PR #4 (mergeado). PARTE 3: PR #3 (mergeado). PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
-| **Próximo passo** | T18 (API e página do painel) |
+| **Próximo passo** | PARTE 7 (verificação final, com a placa) |
 | **Bloqueios do usuário** | Nenhum. Ver "Já disponível no PC" logo abaixo. |
 
 ### Já disponível no PC (levantado em 2026-12-10)
@@ -506,7 +506,7 @@ que coordena os serviços e mostra o estado deles.
     Windows com KILL_ON_JOB_CLOSE, então matar o painel mata a árvore. O Ollama (app de bandeja)
     fica fora do Job e continua aberto quando o painel fecha. Os health checks rodam em paralelo:
     no Windows, uma porta fechada leva 2 s para recusar a conexão.
-- [ ] **T18. API e página do painel**
+- [x] **T18. API e página do painel**
   - Ouve só em `127.0.0.1:8090`: a página tem botões de reiniciar e não pode ficar exposta na LAN.
   - `GET /api/services` (estado, porta, PID, uptime), `POST /api/services/{nome}/restart|stop|start` e
     `GET /api/services/{nome}/logs` (atualização por polling a cada ~1 s).
@@ -516,13 +516,28 @@ que coordena os serviços e mostra o estado deles.
       (`/health` do STT e `.env`) e um link para o painel `/app`.
   - Visual: seguir o `server/app/static/` (cores, tipografia e componentes da PWA). Rodar
     `ui-consistency:finding-patterns` antes de escrever a página e `ui-consistency:verifying` no fim.
-- [ ] **T19. Novo atalho de um clique**
+  - **Feito:** `server/launcher/app.py` e `server/launcher/static/` (`index.html`, `panel.js` e
+    `panel.css`). A página reusa o `styles.css` e os ícones da PWA, servidos pelo próprio painel,
+    e tem 15 testes em `tests/launcher/test_panel_api.py`. Smoke no Edge headless com serviços
+    falsos (subindo → no ar, não instalado, externo, caiu → Reiniciar). ui-consistency: a
+    calibração achou a diferença plantada (cor literal no lugar do token), e o checker da página
+    real apontou 12 diferenças, todas corrigidas. Na reconferência, não sobrou diferença.
+- [x] **T19. Novo atalho de um clique**
   - `Iniciar Robot Server (painel).bat` sobe o supervisor com `pythonw`, sem janela, e abre o navegador
     em `http://127.0.0.1:8090`.
   - O `.bat (LAN)` atual fica como plano B.
-- [ ] **T20. Documentação**
+  - **Feito:** o `.bat` só roda `pythonw -m launcher`. O `server/launcher/__main__.py` abre o
+    navegador quando o painel está no ar e, se a 8090 já estiver ocupada, só abre o navegador.
+    Sem console, o stdout vai para `server/logs/painel.log`. 5 testes em `tests/launcher/test_main.py`.
+    **Rodado de verdade (2026-12-11):** nenhuma janela; STT, Kokoro e servidor "no ar" e Ollama
+    "externo" em ~30 s. Matar o processo Python do STT → "caiu" → Reiniciar → "no ar" em ~16 s.
+    "Encerrar painel" fechou os 3 e deixou o Ollama. Matar o painel à força (como o Gerenciador de
+    Tarefas) derrubou os 3 pelo Job Object, sem órfãos.
+- [x] **T20. Documentação**
   - Uma seção "Painel" em `docs/local-models-setup.md`.
   - Como achar os logs e o que fazer quando um card fica vermelho.
+  - **Feito:** seção 6 de `docs/local-models-setup.md` (estados, botões, logs, card vermelho,
+    encerramento e Job Object).
 
 **Review Focus da parte** (o que os testes não pegam):
 1. Um processo filho órfão quando o painel é morto pelo Gerenciador de Tarefas: usar um Job Object do
