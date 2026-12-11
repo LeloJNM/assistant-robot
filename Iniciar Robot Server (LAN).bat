@@ -84,9 +84,9 @@ for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "Get-NetIPConf
 )
 echo ============================================================
 echo.
-echo Se a ESP ou o celular nao conectarem, libere a porta 8000 no firewall
-echo (uma vez em cada PC, num terminal de ADMINISTRADOR):
-echo   netsh advfirewall firewall add rule name="Robot Server 8000" dir=in action=allow protocol=TCP localport=8000 profile=private
+rem Firewall: confere (sem admin) as duas regras de entrada; so avisa, nunca cria.
+call :fwrule "Robot Server 8000" "a ESP e o celular nao alcancam o servidor" "protocol=TCP localport=8000"
+call :fwrule "Robot Server mDNS" "a ESP com URL auto nao acha o servidor" "protocol=UDP localport=5353"
 echo A conexao com a rede local (cabo ou Wi-Fi) precisa estar como "Privada" no Windows.
 echo Se o Windows perguntar sobre o python.exe, permita em "Redes privadas"
 echo ^(um bloqueio do python.exe vence a regra da porta; ver docs\local-models-setup.md^).
@@ -95,6 +95,20 @@ echo Para parar: feche as janelas "servidor", "stt" e "kokoro".
 echo Esta janela pode ser fechada.
 pause
 exit /b 0
+
+rem ---------------------------------------------------------------------------
+rem :fwrule NOME MOTIVO "protocol=.. localport=.." -> [ok] se a regra existe e esta ativa;
+rem senao, avisa e mostra o comando para rodar num terminal de ADMINISTRADOR.
+:fwrule
+powershell -NoProfile -Command "if (Get-NetFirewallRule -DisplayName '%~1' -ErrorAction SilentlyContinue | Where-Object { $_.Enabled -eq 'True' -and $_.Action -eq 'Allow' }) { exit 0 } else { exit 1 }"
+if not errorlevel 1 (
+  echo [ok]     Firewall: regra "%~1" ativa
+  exit /b 0
+)
+echo [AVISO]  Firewall: falta a regra "%~1" ^(sem ela, %~2^).
+echo          Rode uma vez, num terminal de ADMINISTRADOR:
+echo          netsh advfirewall firewall add rule name="%~1" dir=in action=allow %~3 profile=private
+exit /b 1
 
 rem ---------------------------------------------------------------------------
 rem :up URL -> errorlevel 0 se o servico respondeu (HTTP 2xx) em ate 2 s
