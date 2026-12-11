@@ -59,10 +59,10 @@ async def lifespan(app: FastAPI):
         local_task = asyncio.create_task(local_startup(app.state.engines["local"]))
     # mDNS (T16): a ESP com URL "auto" acha o servidor pela LAN. Fail-open.
     announcer = None
-    if settings.mdns_enabled:
-        announcer = mdns.announcer_from_settings(settings)
-        await announcer.start()
     try:
+        if settings.mdns_enabled:
+            announcer = mdns.announcer_from_settings(settings)
+            await announcer.start()
         yield
     finally:
         if announcer is not None:

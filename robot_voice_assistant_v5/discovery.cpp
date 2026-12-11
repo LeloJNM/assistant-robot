@@ -4,22 +4,34 @@
 #include "discovery.h"
 #include "config.h"   // deviceId, NVS_NAMESPACE
 
+// O último servidor achado fica atrelado à URL configurada que o achou
+// ("lastSrcU"): trocar de "auto" para outro host .local (ou vice-versa) não
+// reaproveita um IP de outra origem.
 static const char* NVS_LAST_SERVER = "lastSrv";
+static const char* NVS_LAST_SOURCE = "lastSrcU";
 
-static String loadLastServer() {
+/** Último servidor salvo para esta URL configurada; "" se não há ou é de outra. */
+static String loadLastServer(const String& source) {
   Preferences p;
   p.begin(NVS_NAMESPACE, /*readOnly=*/true);
-  String s = p.getString(NVS_LAST_SERVER, "");
+  String src = p.getString(NVS_LAST_SOURCE, "");
+  String s   = p.getString(NVS_LAST_SERVER, "");
   p.end();
-  return s;
+  return src == source ? s : String("");
 }
 
-static void saveLastServer(const String& url) {
-  if (url == loadLastServer()) return;   // poupa escrita no flash
+static void saveLastServer(const String& source, const String& url) {
+  if (url == loadLastServer(source)) return;   // poupa escrita no flash
   Preferences p;
   p.begin(NVS_NAMESPACE, /*readOnly=*/false);
+  p.putString(NVS_LAST_SOURCE, source);
   p.putString(NVS_LAST_SERVER, url);
   p.end();
+}
+
+/** IPv4 utilizável como servidor: nem 0.0.0.0 (resposta sem registro A) nem loopback. */
+static bool usableIp(const IPAddress& ip) {
+  return ip != IPAddress(0, 0, 0, 0) && ip[0] != 127;
 }
 
 static bool mdnsStarted = false;
@@ -30,15 +42,28 @@ static bool ensureMdns() {
   return mdnsStarted;
 }
 
-/** "auto": procura o serviço do servidor. "" se ninguém respondeu. */
-static String discoverService() {
+/**
+ * "auto": procura o serviço do servidor. "" se nenhuma resposta for utilizável.
+ * Respostas sem IPv4 (0.0.0.0), loopback ou porta 0 são ignoradas, para nunca
+ * sobrescrever um lastSrv bom com lixo. Com mais de uma resposta, prefere o
+ * servidor já salvo (o robô não troca de PC só porque outro apareceu na rede).
+ */
+static String discoverService(const String& saved) {
   if (!ensureMdns()) return "";
   int n = MDNS.queryService("robotvoice", "tcp");
-  if (n <= 0) return "";
-  IPAddress ip = MDNS.address(0);
-  uint16_t port = MDNS.port(0);
-  if (n > 1) Serial.printf("[MDNS] %d servidores na rede; usando o primeiro\n", n);
-  return String("http://") + ip.toString() + ":" + String(port);
+  String first;
+  int usable = 0;
+  for (int i = 0; i < n; i++) {
+    IPAddress ip = MDNS.address(i);
+    uint16_t port = MDNS.port(i);
+    if (!usableIp(ip) || port == 0) continue;
+    String url = String("http://") + ip.toString() + ":" + String(port);
+    if (saved.length() > 0 && url == saved) return url;
+    if (first.isEmpty()) first = url;
+    usable++;
+  }
+  if (usable > 1) Serial.printf("[MDNS] %d servidores na rede; usando o primeiro\n", usable);
+  return first;
 }
 
 /** "esquema://host.local[:porta][/...]": troca o host pelo IP. "" se não resolveu. */
@@ -51,7 +76,7 @@ static String resolveLocalHost(const String& url) {
   if (!host.endsWith(".local")) return "";
   if (!ensureMdns()) return "";
   IPAddress ip = MDNS.queryHost(host.substring(0, host.length() - 6));
-  if (ip == IPAddress(0, 0, 0, 0)) return "";
+  if (!usableIp(ip)) return "";
   return url.substring(0, hostStart) + ip.toString() + url.substring(hostEnd);
 }
 
@@ -69,14 +94,14 @@ String resolveServerUrl(const String& url) {
   bool isAuto = u.equalsIgnoreCase("auto");
   if (!isAuto && !hasLocalHost(u)) return u;
 
-  String found = isAuto ? discoverService() : resolveLocalHost(u);
+  String last = loadLastServer(u);
+  String found = isAuto ? discoverService(last) : resolveLocalHost(u);
   if (found.length() > 0) {
     Serial.printf("[MDNS] %s -> %s\n", u.c_str(), found.c_str());
-    saveLastServer(found);
+    saveLastServer(u, found);
     return found;
   }
 
-  String last = loadLastServer();
   if (last.length() > 0) {
     Serial.printf("[MDNS] %s nao respondeu; usando o ultimo servidor salvo: %s\n",
                   u.c_str(), last.c_str());

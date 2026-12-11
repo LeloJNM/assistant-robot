@@ -11,6 +11,7 @@ numa URL fixa.
 """
 from __future__ import annotations
 
+import ipaddress
 import re
 import socket
 from collections.abc import Callable
@@ -24,19 +25,33 @@ WS_PATH = "/esp32/voice"
 
 def _default_route_ip() -> str:
     """IP da interface da rota padrão. O `connect` de UDP não envia pacote nenhum:
-    só faz o SO escolher a interface. Sem rota, cai no loopback."""
+    só faz o SO escolher a interface. O alvo é público de propósito: um alvo
+    privado (10.x) escolheria a interface de uma rota 10/8 (VPN, hotspot), não a
+    rota padrão. Sem rota, cai no loopback (rejeitado em resolve_advertise_ip)."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         try:
-            s.connect(("10.255.255.255", 1))
+            s.connect(("8.8.8.8", 80))
             return s.getsockname()[0]
         except OSError:
             return "127.0.0.1"
 
 
-def resolve_advertise_ip(configured: str) -> str:
+def resolve_advertise_ip(configured: str) -> str | None:
     """`MDNS_ADVERTISE_IP` ganha. Serve quando uma VPN (ex.: Radmin, 26.x) fica com
-    a rota padrão e o IP certo é o do Wi-Fi."""
-    return configured.strip() or _default_route_ip()
+    a rota padrão e o IP certo é o do Wi-Fi.
+
+    Devolve None (não anunciar) para um IP que não é IPv4 válido ou é loopback:
+    anunciar 127.0.0.1 (PC sem rede no boot) faria o robô salvar um IP inútil."""
+    raw = configured.strip() or _default_route_ip()
+    try:
+        ip = ipaddress.IPv4Address(raw)
+    except ValueError:
+        print(f"[MDNS] IP inválido para anunciar: {raw!r} (MDNS_ADVERTISE_IP aceita só IPv4)")
+        return None
+    if ip.is_loopback or ip.is_unspecified:
+        print(f"[MDNS] Sem IP de rede para anunciar ({raw}); o PC está sem rede?")
+        return None
+    return str(ip)
 
 
 def service_hostname(raw: str) -> str:
@@ -50,7 +65,7 @@ class MdnsAnnouncer:
     def __init__(
         self,
         port: int,
-        ip: str,
+        ip: str | None,
         hostname: str,
         zc_factory: Callable[[], AsyncZeroconf] | None = None,
     ) -> None:
@@ -73,9 +88,12 @@ class MdnsAnnouncer:
 
     async def start(self) -> bool:
         """Registra o serviço. Devolve False (e loga) se falhar; nunca levanta."""
+        if self.ip is None:
+            print(f"[MDNS] Anúncio de {SERVICE_TYPE} desligado: sem IP válido.")
+            return False
         factory = self._zc_factory or AsyncZeroconf
-        info = self.service_info()
         try:
+            info = self.service_info()
             self._zc = factory()
             await self._zc.async_register_service(info)
         except Exception as e:  # noqa: BLE001 — fail-open de propósito

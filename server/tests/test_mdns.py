@@ -116,3 +116,47 @@ def test_lifespan_does_not_announce_when_disabled(monkeypatch):
         assert c.get("/health").status_code == 200
 
     assert FakeZeroconf.instances == []
+
+
+# --- Rodada de correções da revisão final (PARTE 5) ---
+
+def test_invalid_or_loopback_ip_is_rejected(monkeypatch):
+    monkeypatch.setattr(mdns, "_default_route_ip", lambda: "192.168.0.3")
+    assert mdns.resolve_advertise_ip("pc.lan") is None
+    assert mdns.resolve_advertise_ip("::1") is None
+    assert mdns.resolve_advertise_ip("127.0.0.1") is None
+    monkeypatch.setattr(mdns, "_default_route_ip", lambda: "127.0.0.1")
+    assert mdns.resolve_advertise_ip("") is None
+
+
+def test_start_without_ip_skips_announcing(capsys):
+    created = []
+    ann = MdnsAnnouncer(port=8000, ip=None, hostname="pc", zc_factory=lambda: created.append(1))
+
+    async def run():
+        ok = await ann.start()
+        await ann.stop()
+        return ok
+
+    assert asyncio.run(run()) is False
+    assert created == []
+    assert "[MDNS]" in capsys.readouterr().out
+
+
+def test_start_never_raises_on_bad_service_info():
+    zc = FakeZeroconf()
+    ann = MdnsAnnouncer(port=8000, ip="999.1.1.1", hostname="pc", zc_factory=lambda: zc)
+    assert asyncio.run(ann.start()) is False
+    assert zc.registered == []
+
+
+def test_lifespan_boots_with_invalid_advertise_ip(monkeypatch):
+    FakeZeroconf.instances.clear()
+    monkeypatch.setattr(settings, "mdns_enabled", True)
+    monkeypatch.setattr(settings, "mdns_advertise_ip", "pc.lan")
+    monkeypatch.setattr(mdns, "AsyncZeroconf", FakeZeroconf)
+
+    with TestClient(app) as c:
+        assert c.get("/health").status_code == 200
+
+    assert all(zc.registered == [] for zc in FakeZeroconf.instances)
