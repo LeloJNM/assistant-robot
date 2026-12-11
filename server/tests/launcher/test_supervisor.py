@@ -115,6 +115,7 @@ def test_crashed_process_is_down_and_restart_brings_it_back(make_sup):
     sup.start("stt")
     assert wait_for(lambda: state(sup, "stt") == "no ar")
     assert wait_for(lambda: state(sup, "stt") == "caiu")
+    assert sup.snapshot()[0]["pid"] is None  # não mostra o PID de um processo morto
     # Sem o --crash-after, o restart deixa o serviço de pé.
     sup.specs["stt"].cmd = fake_spec("stt", port).cmd
     sup.restart("stt")
@@ -257,3 +258,18 @@ def test_health_checks_run_in_parallel(make_sup):
     t = time.monotonic()
     sup.tick()
     assert time.monotonic() - t < 1.2
+
+
+def test_health_check_access_lines_stay_out_of_the_log(make_sup, tmp_path):
+    """O health check de 1 s faria o uvicorn logar um "GET /health" por segundo e
+    empurrar as linhas úteis para fora do buffer."""
+    port = free_port()
+    sup = make_sup([fake_spec("stt", port)])
+    sup.start("stt")
+    assert wait_for(lambda: state(sup, "stt") == "no ar")
+    for _ in range(5):
+        sup.tick()
+    time.sleep(0.5)
+    assert any("coração" in l for l in sup.logs("stt"))
+    assert not any("GET /health" in l for l in sup.logs("stt"))
+    assert "GET /health" not in (tmp_path / "logs" / "stt.log").read_text(encoding="utf-8")

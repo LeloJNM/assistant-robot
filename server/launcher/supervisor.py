@@ -10,6 +10,7 @@ aberto pelo painel).
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -28,6 +29,9 @@ PARADO, SUBINDO, NO_AR, CAIU, EXTERNO = "parado", "subindo", "no ar", "caiu", "e
 
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _NEW_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+# Linha de acesso de um health check que deu certo (uvicorn): o loop de 1 s geraria
+# uma por segundo e empurraria as linhas úteis para fora do buffer. Falhas ficam.
+_HEALTH_ACCESS = re.compile(r'"GET /(health|api/version)[^"]*" 200')
 # Sem proxy: os health checks são sempre em 127.0.0.1.
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -199,7 +203,8 @@ class Supervisor:
                 "label": svc.spec.label,
                 "port": svc.spec.port,
                 "state": svc.state,
-                "pid": svc.proc.pid if svc.own and svc.proc is not None else None,
+                "pid": svc.proc.pid if svc.own and svc.proc is not None
+                and svc.proc.poll() is None else None,
                 "own": svc.own,
                 "detached": svc.spec.detached_app,
                 "uptime_s": round(now - svc.up_since) if svc.up_since is not None else None,
@@ -243,7 +248,9 @@ class Supervisor:
 
     def _reader(self, svc: _Service, proc: subprocess.Popen) -> None:
         for raw in iter(proc.stdout.readline, b""):
-            self._log(svc, raw.decode("utf-8", errors="replace").rstrip("\r\n"))
+            line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+            if not _HEALTH_ACCESS.search(line):
+                self._log(svc, line)
         proc.stdout.close()
 
     def _log(self, svc: _Service, line: str) -> None:

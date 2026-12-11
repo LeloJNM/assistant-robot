@@ -22,6 +22,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b'{"status":"ok","backend":"falso"}')
+            # Como o uvicorn: uma linha de acesso por pedido.
+            print(f'INFO:     127.0.0.1:1 - "GET /health HTTP/1.1" 200 OK', flush=True)
         else:
             self.send_response(404)
             self.end_headers()
