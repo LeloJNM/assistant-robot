@@ -467,7 +467,10 @@ resultados estão em `resultados/2026-12-11-benchmark-2.7/` (PR #6). O Nano teve
   - **qualquer host da LAN pode responder ao mDNS e receber o `device_secret`: não corrigido.** O
     segredo já trafega em HTTP puro com uma URL fixa, e a correção (TLS com pinning ou
     desafio-resposta) sai do escopo da T16. O `auto` é opt-in. **Decisão do usuário.**
-- **Falta (usuário, PARTE 7):** pôr `auto` no portal da ESP e conferir o boot e um turno.
+- **Confirmado na placa (2026-12-11):** com `auto` no portal, a ESP logou
+  `[MDNS] auto -> http://192.168.0.3:8000` e autenticou (200). Antes disso, faltava no PC a regra de
+  firewall de UDP 5353: o `python.exe` só era liberado no perfil Público, e o cabo está como Privado.
+  O `.bat (LAN)` agora confere essa regra e a da porta 8000. O turno completo fica para a PARTE 7.
 
 ---
 
