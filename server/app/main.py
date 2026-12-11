@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from openai import AsyncOpenAI
 
+from . import mdns
 from .config import settings
 from .context.provider import NoOpContextProvider
 from .devices.store import SqliteDeviceStore
@@ -56,9 +57,16 @@ async def lifespan(app: FastAPI):
     local_task = None
     if await local_engine_in_use(app.state.store):
         local_task = asyncio.create_task(local_startup(app.state.engines["local"]))
+    # mDNS (T16): a ESP com URL "auto" acha o servidor pela LAN. Fail-open.
+    announcer = None
+    if settings.mdns_enabled:
+        announcer = mdns.announcer_from_settings(settings)
+        await announcer.start()
     try:
         yield
     finally:
+        if announcer is not None:
+            await announcer.stop()
         if local_task is not None and not local_task.done():
             local_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):

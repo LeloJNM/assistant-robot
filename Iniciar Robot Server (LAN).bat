@@ -63,6 +63,8 @@ if defined WAIT_KOKORO call :wait http://127.0.0.1:8880/health Kokoro
 
 echo.
 echo Subindo o servidor do robo em 0.0.0.0:8000 ^(janela "servidor"^)...
+rem MDNS_ENABLED: anuncia o servidor na LAN (_robotvoice._tcp) para a ESP com URL "auto".
+set "MDNS_ENABLED=true"
 start "servidor" cmd /k .venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 echo.

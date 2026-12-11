@@ -126,6 +126,14 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8000
 
+    # mDNS (item 2.7, T16): anuncia `_robotvoice._tcp` na LAN para a ESP com
+    # serverUrl "auto" achar o servidor sem IP fixo. Desligado por padrão (a
+    # suíte de testes não abre multicast); o .bat (LAN) liga. MDNS_ADVERTISE_IP
+    # força o IP anunciado (vazio = IP da rota padrão), útil quando uma VPN fica
+    # com a rota padrão no lugar do Wi-Fi.
+    mdns_enabled: bool = False
+    mdns_advertise_ip: str = ""
+
     # Estáticos — diretório servido em /app (PWA de config do 1.6). Default
     # ABSOLUTO baseado no pacote (não no cwd): o StaticFiles checa a existência
     # do diretório na construção, e `uvicorn server.app.main:app` roda com
