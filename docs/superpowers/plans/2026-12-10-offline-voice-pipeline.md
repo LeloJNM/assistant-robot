@@ -33,11 +33,11 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 
 | | |
 |---|---|
-| **Parte atual** | PARTE 5 **concluída** (mDNS), aguardando merge do usuário. PARTES 1–4 mergeadas (até o PR #7). Próxima: PARTE 6 (verificação final, com a placa). Bench futuro com LLMs de até 16 GB: ver o fim da PARTE 4 |
+| **Parte atual** | PARTE 5 **concluída** (mDNS), aguardando merge do usuário. PARTES 1–4 mergeadas (até o PR #7). Próxima: PARTE 6 (painel de serviços no navegador); depois a PARTE 7 (verificação final, com a placa). Bench futuro com LLMs de até 16 GB: ver o fim da PARTE 4 |
 | **Última task concluída** | T16 (mDNS) |
 | **Branch / PR** | PARTE 5: branch `feat/2.7-parte-5`, PR #8 (https://github.com/LeloJNM/assistant-robot/pull/8), aguardando merge do usuário. PARTE 4: PR #4 (mergeado). PARTE 3: PR #3 (mergeado). PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
-| **Próximo passo** | PARTE 6 (verificação final, com a placa) |
+| **Próximo passo** | PARTE 6 (T17–T20: painel de serviços) |
 | **Bloqueios do usuário** | Nenhum. Ver "Já disponível no PC" logo abaixo. |
 
 ### Já disponível no PC (levantado em 2026-12-10)
@@ -215,7 +215,7 @@ aqueceu o LLM em 7,5 s. **Check de saída (2026-12-10): passou.** Sidecar (Coher
 Ollama (`qwen3.5:4b` + `llama-guard3:1b`) no ar; turnos `local` com `ws_voice_test_client.py`
 transcreveram certo ("Quanto é sete vezes oito?") e responderam em áudio. Primeiro áudio: 2,62 s
 no 1º turno após o boot e 2,19 s com tudo quente (STT 0,25 s, TTS 0,2 s por frase). Ainda acima da
-meta de 1,5 s da PARTE 6: o gargalo é o 1º token do LLM (1,1 a 1,7 s).
+meta de 1,5 s da PARTE 7: o gargalo é o 1º token do LLM (1,1 a 1,7 s).
 
 ---
 
@@ -254,7 +254,7 @@ novo de servidor, porque a parte só mexe em PWA e `.bat`.
   - a regra `netsh` foi criada como admin;
   - a Ethernet passou de Pública para **Privada** (sem isso a regra não valia);
   - o painel `http://192.168.0.3:8000/app` abriu **no celular** pela rede local.
-- **Falta:** um turno real da ESP pela LAN, que fica para a PARTE 6.
+- **Falta:** um turno real da ESP pela LAN, que fica para a PARTE 7.
 
 ---
 
@@ -467,13 +467,68 @@ resultados estão em `resultados/2026-12-11-benchmark-2.7/` (PR #6). O Nano teve
   - **qualquer host da LAN pode responder ao mDNS e receber o `device_secret`: não corrigido.** O
     segredo já trafega em HTTP puro com uma URL fixa, e a correção (TLS com pinning ou
     desafio-resposta) sai do escopo da T16. O `auto` é opt-in. **Decisão do usuário.**
-- **Falta (usuário, PARTE 6):** pôr `auto` no portal da ESP e conferir o boot e um turno.
+- **Falta (usuário, PARTE 7):** pôr `auto` no portal da ESP e conferir o boot e um turno.
 
 ---
 
-# PARTE 6: verificação final
+# PARTE 6: painel de serviços no navegador
+
+Pedido do usuário (2026-12-11): em vez de várias janelas de terminal, um pequeno frontend no navegador
+que coordena os serviços e mostra o estado deles.
+
+**Check de saída da parte:**
+- pytest verde, com testes do supervisor;
+- dois cliques no `.bat` novo sobem tudo sem janelas de terminal e abrem a página;
+- os 4 serviços ficam verdes;
+- fechar o Ollama deixa o card dele vermelho, e o botão "Reiniciar" o traz de volta;
+- fechar o painel encerra só o que ele próprio abriu.
+
+- [ ] **T17. Supervisor de serviços** (`server/launcher/`, roda no venv do servidor)
+  - Um serviço só é aberto pelo supervisor se não estiver no ar. Os comandos, os diretórios e as
+    variáveis vêm do `Iniciar Robot Server (LAN).bat`:
+    - STT: sidecar no `.venv-stt`, `:8001`;
+    - Kokoro: nativo em `%USERPROFILE%\Kokoro-FastAPI`, com as variáveis do `:start_kokoro`, `:8880`;
+    - Ollama: o `ollama app.exe`, `:11434`;
+    - servidor: `uvicorn app.main:app`, `:8000`, com `MDNS_ENABLED=true`.
+  - Os processos rodam sem janela (`CREATE_NO_WINDOW`). O stdout e o stderr vão para um buffer em
+    memória (últimas N linhas) e para os arquivos `server/logs/<serviço>.log`.
+  - Health check em loop, nas mesmas URLs do `.bat` (`/health`, `/api/version`).
+  - Estados: `parado`, `subindo`, `no ar`, `caiu`, `externo` (já estava no ar e não foi aberto pelo painel).
+  - Ordem de subida: STT, Kokoro e Ollama primeiro; o servidor só depois de eles responderem (o
+    motivo da espera da T10 continua valendo).
+  - Ao sair, encerra só os processos que o próprio supervisor abriu.
+  - TDD com processos falsos (scripts Python mínimos), sem GPU.
+- [ ] **T18. API e página do painel**
+  - Ouve só em `127.0.0.1:8090`: a página tem botões de reiniciar e não pode ficar exposta na LAN.
+  - `GET /api/services` (estado, porta, PID, uptime), `POST /api/services/{nome}/restart|stop|start` e
+    `GET /api/services/{nome}/logs` (atualização por polling a cada ~1 s).
+  - A página tem:
+    - um card por serviço: cor do estado, botões e um log que se expande;
+    - o topo com o endereço na LAN (o mesmo IP que o mDNS anuncia), o modelo de cada etapa
+      (`/health` do STT e `.env`) e um link para o painel `/app`.
+  - Visual: seguir o `server/app/static/` (cores, tipografia e componentes da PWA). Rodar
+    `ui-consistency:finding-patterns` antes de escrever a página e `ui-consistency:verifying` no fim.
+- [ ] **T19. Novo atalho de um clique**
+  - `Iniciar Robot Server (painel).bat` sobe o supervisor com `pythonw`, sem janela, e abre o navegador
+    em `http://127.0.0.1:8090`.
+  - O `.bat (LAN)` atual fica como plano B.
+- [ ] **T20. Documentação**
+  - Uma seção "Painel" em `docs/local-models-setup.md`.
+  - Como achar os logs e o que fazer quando um card fica vermelho.
+
+**Review Focus da parte** (o que os testes não pegam):
+1. Um processo filho órfão quando o painel é morto pelo Gerenciador de Tarefas: usar um Job Object do
+   Windows ou registrar os PIDs.
+2. Duas instâncias do painel ao mesmo tempo: a porta 8090 ocupada deve levar a "já está aberto",
+   abrindo o navegador.
+3. Logs com acentos (UTF-8 no Windows: `PYTHONUTF8=1`).
+
+---
+
+# PARTE 7: verificação final
 
 - [ ] pytest verde.
+- [ ] **Subir tudo pelo painel** (PARTE 6): os 4 serviços verdes.
 - [ ] **Placa (usuário):** ESP e PC no mesmo Wi-Fi, URL `http://<ip>:8000` (depois `auto`),
   internet do PC desligada: um turno completo funciona. Meta: primeiro áudio em menos de 1,5 s.
 - [ ] Atualizar o item 2.7 do `IMPLEMENTATION_CHECKLIST.md` no estilo do 1.8 e marcar este doc
@@ -585,6 +640,9 @@ resultados estão em `resultados/2026-12-11-benchmark-2.7/` (PR #6). O Nano teve
   está fechado (`%LOCALAPPDATA%\Programs\Ollama\ollama app.exe`) e espera ele responder, como faz
   com o STT e o Kokoro. Revoga a decisão da T10 de só conferir: com o Ollama fechado, o aquecimento
   do boot era pulado.
+- 2026-12-11: **nova PARTE 6, o painel de serviços no navegador** (pedido do usuário): substitui as
+  várias janelas de terminal. O usuário escolheu uma página no navegador (e não uma tela no terminal
+  nem um app de janela) e pôs a fase antes da verificação final, que virou a PARTE 7.
 - 2026-12-11: **PARTE 4 replanejada** como benchmark PC × Kaggle (opção B, aprovada pelo usuário):
   A0/A1/A2 nos dois lados e K1/K2 (Cohere 2B + LLM maior) só no Kaggle. O Kaggle **não** vira
   servidor do robô (túnel desaconselhado pelos termos e contra a versão offline). Tasks T11–T15.
