@@ -581,6 +581,10 @@ resultados estão em `resultados/2026-12-11-benchmark-2.7/` (PR #6). O Nano teve
   cada `TestClient`; o `.bat (LAN)` liga. A resolução na ESP só roda no boot: se o IP do PC mudar com
   o robô ligado, ele só se acha no próximo boot, e o servidor também precisa reiniciar, porque
   calcula o IP do anúncio uma vez. O `queryService` bloqueia ~3 s no boot com `auto`.
+- 2026-12-11 (pedido do usuário, PARTE 5): o `.bat (LAN)` agora **abre o Ollama** quando ele
+  está fechado (`%LOCALAPPDATA%\Programs\Ollama\ollama app.exe`) e espera ele responder, como faz
+  com o STT e o Kokoro. Revoga a decisão da T10 de só conferir: com o Ollama fechado, o aquecimento
+  do boot era pulado.
 - 2026-12-11: **PARTE 4 replanejada** como benchmark PC × Kaggle (opção B, aprovada pelo usuário):
   A0/A1/A2 nos dois lados e K1/K2 (Cohere 2B + LLM maior) só no Kaggle. O Kaggle **não** vira
   servidor do robô (túnel desaconselhado pelos termos e contra a versão offline). Tasks T11–T15.

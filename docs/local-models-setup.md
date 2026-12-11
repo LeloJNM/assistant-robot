@@ -195,8 +195,8 @@ Dê um duplo clique em **`Iniciar Robot Server (LAN).bat`**, na raiz do repo. El
 
 1. sobe o sidecar de STT (janela `stt`) e o Kokoro nativo (janela `kokoro`, de
    `%USERPROFILE%\Kokoro-FastAPI`), se ainda não estiverem no ar;
-2. confere o Ollama e avisa se ele estiver fora do ar (abra o app do Ollama);
-3. espera o STT e o Kokoro responderem (até 120 s), para o boot do servidor já encontrá-los e
+2. abre o app do Ollama (bandeja do Windows) se ele estiver fechado;
+3. espera o STT, o Kokoro e o Ollama responderem (até 120 s cada), para o boot do servidor já encontrá-los e
    aquecer tudo;
 4. sobe o servidor em `0.0.0.0:8000` (janela `servidor`) e imprime o endereço na rede local,
    por exemplo `http://192.168.0.3:8000`.

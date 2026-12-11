@@ -8,6 +8,7 @@ rem Detalhes em docs\local-models-setup.md.
 set "ROOT=C:\Users\lelo\assistant-robot"
 set "STT_DIR=%ROOT%\server\sidecars\stt"
 set "KOKORO_DIR=%USERPROFILE%\Kokoro-FastAPI"
+set "OLLAMA_APP=%LOCALAPPDATA%\Programs\Ollama\ollama app.exe"
 
 cd /d "%ROOT%\server"
 
@@ -49,17 +50,24 @@ if not errorlevel 1 (
 )
 
 rem -- Ollama (LLM + moderacao) -------------------------------------------------
+rem O app de bandeja (ollama app.exe) sobe o "ollama serve" sozinho.
 call :up http://127.0.0.1:11434/api/version
 if not errorlevel 1 (
   echo [ok]     Ollama no ar em :11434
+) else if exist "%OLLAMA_APP%" (
+  echo [subir]  Ollama: abrindo o app ^(fica na bandeja do Windows^)
+  start "" "%OLLAMA_APP%"
+  set "WAIT_OLLAMA=1"
 ) else (
-  echo [AVISO]  Ollama fora do ar. Abra o app do Ollama ^(ou rode: ollama serve^)
+  echo [AVISO]  Ollama fora do ar e o app nao foi achado em %OLLAMA_APP%
+  echo          Abra o app do Ollama ^(ou rode: ollama serve^)
 )
 
 rem Espera os servicos que acabaram de subir: o servidor confere e aquece
 rem os tres no boot, e um servico ainda carregando sairia como "fora do ar".
 if defined WAIT_STT call :wait http://127.0.0.1:8001/health STT
 if defined WAIT_KOKORO call :wait http://127.0.0.1:8880/health Kokoro
+if defined WAIT_OLLAMA call :wait http://127.0.0.1:11434/api/version Ollama
 
 echo.
 echo Subindo o servidor do robo em 0.0.0.0:8000 ^(janela "servidor"^)...
