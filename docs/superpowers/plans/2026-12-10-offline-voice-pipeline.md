@@ -33,11 +33,11 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 
 | | |
 |---|---|
-| **Parte atual** | PARTE 5 **concluída e mergeada** (mDNS, PR #8). PARTES 1–4 mergeadas (até o PR #7). Próxima: PARTE 6 (painel de serviços no navegador); depois a PARTE 7 (verificação final, com a placa). Bench futuro com LLMs de até 16 GB: ver o fim da PARTE 4 |
-| **Última task concluída** | T16 (mDNS) |
+| **Parte atual** | PARTE 6 **em andamento** (painel de serviços no navegador), branch `feat/2.7-parte-6`. PARTES 1–5 mergeadas (até o PR #8). Depois: a PARTE 7 (verificação final, com a placa). Bench futuro com LLMs de até 16 GB: ver o fim da PARTE 4 |
+| **Última task concluída** | T17 (supervisor de serviços) |
 | **Branch / PR** | PARTE 5: branch `feat/2.7-parte-5`, PR #8 (https://github.com/LeloJNM/assistant-robot/pull/8), aguardando merge do usuário. PARTE 4: PR #4 (mergeado). PARTE 3: PR #3 (mergeado). PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
-| **Próximo passo** | PARTE 6 (T17–T20: painel de serviços) |
+| **Próximo passo** | T18 (API e página do painel) |
 | **Bloqueios do usuário** | Nenhum. Ver "Já disponível no PC" logo abaixo. |
 
 ### Já disponível no PC (levantado em 2026-12-10)
@@ -486,7 +486,7 @@ que coordena os serviços e mostra o estado deles.
 - fechar o Ollama deixa o card dele vermelho, e o botão "Reiniciar" o traz de volta;
 - fechar o painel encerra só o que ele próprio abriu.
 
-- [ ] **T17. Supervisor de serviços** (`server/launcher/`, roda no venv do servidor)
+- [x] **T17. Supervisor de serviços** (`server/launcher/`, roda no venv do servidor)
   - Um serviço só é aberto pelo supervisor se não estiver no ar. Os comandos, os diretórios e as
     variáveis vêm do `Iniciar Robot Server (LAN).bat`:
     - STT: sidecar no `.venv-stt`, `:8001`;
@@ -501,6 +501,11 @@ que coordena os serviços e mostra o estado deles.
     motivo da espera da T10 continua valendo).
   - Ao sair, encerra só os processos que o próprio supervisor abriu.
   - TDD com processos falsos (scripts Python mínimos), sem GPU.
+  - **Feito:** `server/launcher/` (`services.py`, `supervisor.py` e `winjob.py`), com 13 testes em
+    `tests/launcher/test_supervisor.py` (pytest 253 passed). Os filhos entram num Job Object do
+    Windows com KILL_ON_JOB_CLOSE, então matar o painel mata a árvore. O Ollama (app de bandeja)
+    fica fora do Job e continua aberto quando o painel fecha. Os health checks rodam em paralelo:
+    no Windows, uma porta fechada leva 2 s para recusar a conexão.
 - [ ] **T18. API e página do painel**
   - Ouve só em `127.0.0.1:8090`: a página tem botões de reiniciar e não pode ficar exposta na LAN.
   - `GET /api/services` (estado, porta, PID, uptime), `POST /api/services/{nome}/restart|stop|start` e
