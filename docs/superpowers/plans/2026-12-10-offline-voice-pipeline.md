@@ -33,11 +33,11 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 
 | | |
 |---|---|
-| **Parte atual** | PARTE 4 **concluída e mergeada**, com a rodada real feita (PRs #4, #5, #6 e correções do `setup.sh` na branch `fix/2.7-kaggle-setup`). Próxima: PARTE 5. Bench futuro com LLMs de até 16 GB: ver o fim da PARTE 4 |
-| **Última task concluída** | T15 (notebook do Kaggle) |
-| **Branch / PR** | PARTE 4: branch `feat/2.7-parte-4`, PR #4 (https://github.com/LeloJNM/assistant-robot/pull/4), aguardando merge do usuário. PARTE 3: PR #3 (mergeado). PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
+| **Parte atual** | PARTE 5 **concluída** (mDNS), aguardando merge do usuário. PARTES 1–4 mergeadas (até o PR #7). Próxima: PARTE 6 (verificação final, com a placa). Bench futuro com LLMs de até 16 GB: ver o fim da PARTE 4 |
+| **Última task concluída** | T16 (mDNS) |
+| **Branch / PR** | PARTE 5: branch `feat/2.7-parte-5`, PR (link no fim da PARTE 5), aguardando merge do usuário. PARTE 4: PR #4 (mergeado). PARTE 3: PR #3 (mergeado). PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
-| **Próximo passo** | PARTE 5 (T16) |
+| **Próximo passo** | PARTE 6 (verificação final, com a placa) |
 | **Bloqueios do usuário** | Nenhum. Ver "Já disponível no PC" logo abaixo. |
 
 ### Já disponível no PC (levantado em 2026-12-10)
@@ -435,7 +435,7 @@ resultados estão em `resultados/2026-12-11-benchmark-2.7/` (PR #6). O Nano teve
 
 # PARTE 5: mDNS (opcional, recomendado)
 
-- [ ] **T16. Descoberta do servidor por mDNS**
+- [x] **T16. Descoberta do servidor por mDNS**
   - **Servidor:** anunciar `_robotvoice._tcp` com `zeroconf` (env `MDNS_ENABLED`).
   - **Firmware:**
     - com `serverUrl == "auto"` ou host `.local`, resolver com
@@ -445,6 +445,29 @@ resultados estão em `resultados/2026-12-11-benchmark-2.7/` (PR #6). O Nano teve
     - mostrar a dica no portal (`provisioning.cpp:117-121`).
   - **Check:** o firmware compila com `arduino-cli`.
   - **Risco registrado:** não existe timeout em PROCESSING no firmware (`net.cpp:295-321`).
+  - **Feito:**
+    - servidor: `server/app/mdns.py` (zeroconf 0.154.1) é ligado no lifespan com
+      `MDNS_ENABLED=true` (o `.bat (LAN)` já liga) e é fail-open; `MDNS_ADVERTISE_IP` força o IP;
+    - firmware: `discovery.{h,cpp}`. O `parseServerUrl` passou para depois do Wi-Fi, o fallback
+      `lastSrv` fica atrelado à URL configurada (`lastSrcU`) e o portal mostra a dica `auto`.
+
+**Check-in com o usuário (PARTE 5).**
+- `pytest` com 240 passed (base: 229; 11 testes novos em `tests/test_mdns.py`).
+- `arduino-cli compile` OK (51% da flash).
+- Smoke real no PC: um `ServiceBrowser` achou `aurelio._robotvoice._tcp` em `192.168.0.3:8765`, o IP
+  do Wi-Fi e não o do Radmin.
+- Revisão final (subagente): 0 Critical e 4 Important, todos corrigidos:
+  - um IP 0.0.0.0 ou de loopback podia ser salvo no NVS;
+  - o servidor podia anunciar 127.0.0.1;
+  - um `MDNS_ADVERTISE_IP` inválido derrubava o boot;
+  - o truque da rota padrão usava um alvo 10.x.
+- A revisão de segurança automática levantou 2 pontos:
+  - o `lastSrv` podia ser envenenado: corrigido (ligado à URL; com várias respostas, o robô prefere o
+    servidor salvo);
+  - **qualquer host da LAN pode responder ao mDNS e receber o `device_secret`: não corrigido.** O
+    segredo já trafega em HTTP puro com uma URL fixa, e a correção (TLS com pinning ou
+    desafio-resposta) sai do escopo da T16. O `auto` é opt-in. **Decisão do usuário.**
+- **Falta (usuário, PARTE 6):** pôr `auto` no portal da ESP e conferir o boot e um turno.
 
 ---
 
@@ -554,6 +577,10 @@ resultados estão em `resultados/2026-12-11-benchmark-2.7/` (PR #6). O Nano teve
   `*.bat text eol=crlf`: com LF, o cmd pode não achar os rótulos do `call`/`goto`.
 - 2026-12-11 (T10): o IP é o das interfaces com gateway padrão. Neste PC aparecem dois: o do
   Wi-Fi (`192.168.0.3`) e o de uma VPN (`26.x`, Radmin). O doc diz para usar o do Wi-Fi.
+- 2026-12-11 (T16): `MDNS_ENABLED` vem desligado por padrão, para a suíte não abrir multicast a
+  cada `TestClient`; o `.bat (LAN)` liga. A resolução na ESP só roda no boot: se o IP do PC mudar com
+  o robô ligado, ele só se acha no próximo boot, e o servidor também precisa reiniciar, porque
+  calcula o IP do anúncio uma vez. O `queryService` bloqueia ~3 s no boot com `auto`.
 - 2026-12-11: **PARTE 4 replanejada** como benchmark PC × Kaggle (opção B, aprovada pelo usuário):
   A0/A1/A2 nos dois lados e K1/K2 (Cohere 2B + LLM maior) só no Kaggle. O Kaggle **não** vira
   servidor do robô (túnel desaconselhado pelos termos e contra a versão offline). Tasks T11–T15.
