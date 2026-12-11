@@ -15,7 +15,10 @@ def build_messages(
     user_text: str,
 ) -> list[dict[str, str]]:
     """Monta as mensagens: system (persona + contexto/RAG) + histórico + turno atual."""
-    system = persona
+    system = persona + (
+        "\n\nSua resposta será falada em voz alta: escreva só texto corrido, "
+        "sem markdown (asteriscos, negrito, títulos, listas) e sem emojis."
+    )
     if context:
         system += (
             "\n\nUse o seguinte contexto quando for útil para responder. "
