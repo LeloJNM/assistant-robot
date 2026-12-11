@@ -111,7 +111,7 @@ def test_stt_que_levanta_vira_error_sem_excecao():
 def test_load_combos_le_o_json_real():
     combos = bl.load_combos(COMBOS_JSON)
 
-    assert [c.id for c in combos] == ["A0", "A1", "A2", "K1", "K2"]
+    assert [c.id for c in combos] == ["A0", "A1", "A2", "K1"]
     a2 = next(c for c in combos if c.id == "A2")
     assert a2.moderation_model is None
     for c in combos:
@@ -119,7 +119,7 @@ def test_load_combos_le_o_json_real():
             assert c.llm_extra_body == {"reasoning_effort": "none"}, c.id
         assert c.tts_voice == "pf_dora"
     assert {c.id for c in combos if "pc" in c.machines} == {"A0", "A1", "A2"}
-    assert {c.id for c in combos if "kaggle" in c.machines} == {"A0", "A1", "A2", "K1", "K2"}
+    assert {c.id for c in combos if "kaggle" in c.machines} == {"A0", "A1", "A2", "K1"}
 
 
 def test_moderacao_da_combo():

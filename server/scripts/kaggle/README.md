@@ -3,7 +3,7 @@
 Roda o mesmo `server/scripts/bench_local.py` do PC no Kaggle (2× Tesla T4 de 16 GB). Mede:
 
 - **A0, A1 e A2**, que também rodam no PC;
-- **K1 e K2** (Cohere 2B + LLM maior), que só cabem no Kaggle.
+- **K1** (Cohere 2B + `qwen3.5:9b`), que só cabe no Kaggle.
 
 Depois o `bench_report.py` junta o CSV do Kaggle com o do PC. Design:
 `docs/superpowers/specs/2026-12-11-benchmark-pc-vs-kaggle-design.md`.
@@ -31,7 +31,7 @@ O Kaggle **não** vira servidor do robô: nada de túnel nem de ESP falando com 
    - A 1ª célula pesada (`setup.sh`) instala tudo e baixa vários GB: o Ollama, os modelos, o torch,
      o Cohere e o Kokoro. Leva de 15 a 30 min. Nada disso entra nas medições.
    - Depois vêm duas rodadas: uma com o STT `cohere-nano` (A0, A1 e A2) e outra com o `cohere-2b`
-     (K1 e K2).
+     (K1).
 5. **Baixar.** Em *Output*, baixe `bench/results.csv` (renomeie para `results-kaggle.csv`) e, se
    quiser ouvir as vozes, a pasta `bench/replies/`.
 6. **Relatório conjunto** (no PC, da raiz do repo):
@@ -64,10 +64,16 @@ As variáveis `GPU_LLM`, `GPU_AUDIO`, `STT_BACKEND`, `WORK` e `REPO_DIR` mudam o
 
 ## Cuidados
 
-- **K2 (`qwen3.5:27b`).** Em Q4, o modelo passa um pouco dos 16 GB de uma T4, e o Ollama manda a
-  parte que não cabe para a CPU. O tempo fica pior e a coluna de VRAM mostra isso. Para medir com
-  o modelo dividido entre as duas GPUs, rode com `GPU_LLM=0,1`: o Ollama só divide quando o modelo
-  não cabe em uma.
+- **Modelos maiores que 16 GB.** O antigo K2 (`qwen3.5:27b`) saiu: em Q4 ele passa dos 16 GB de
+  uma T4, o Ollama manda parte para a CPU e o 1º token levou 123 s. Outros modelos que caibam em
+  16 GB ficam para um bench futuro (plano do item 2.7). Para dividir um modelo entre as duas GPUs,
+  rode com `GPU_LLM=0,1`: o Ollama só divide quando o modelo não cabe em uma.
+- **Rodar de novo.** O `setup.sh` pode rodar outra vez na mesma sessão: reaproveita os venvs e não
+  sobe de novo o Ollama e o Kokoro se já estiverem no ar.
+- **Se um serviço morrer ao subir,** o `setup.sh` para na hora e mostra o fim do log dele. Os logs
+  ficam em `/tmp/bench/logs/`.
+- **Progresso dos `ollama pull`.** Dentro do `sh()` do notebook a barra de progresso não aparece e
+  a célula parece parada. Para acompanhar, rode `!ollama pull <modelo>` numa célula própria.
 - **Hugging Face.** Se o modelo do Cohere pedir login (repo restrito), crie um *Secret* `HF_TOKEN`
   em *Add-ons* → *Secrets*. O notebook o carrega sozinho antes do `setup.sh`.
 - **Cota.** O Kaggle dá cerca de 30 h de GPU por semana. Uma sessão fica viva por até 12 h, mas

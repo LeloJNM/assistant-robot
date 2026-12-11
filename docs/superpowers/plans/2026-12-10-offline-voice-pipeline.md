@@ -33,11 +33,11 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 
 | | |
 |---|---|
-| **Parte atual** | PARTE 4 **concluída** (aguardando o merge do PR #4). Próxima: PARTE 5 |
+| **Parte atual** | PARTE 4 **concluída e mergeada**, com a rodada real feita (PRs #4, #5, #6 e correções do `setup.sh` na branch `fix/2.7-kaggle-setup`). Próxima: PARTE 5. Bench futuro com LLMs de até 16 GB: ver o fim da PARTE 4 |
 | **Última task concluída** | T15 (notebook do Kaggle) |
 | **Branch / PR** | PARTE 4: branch `feat/2.7-parte-4`, PR #4 (https://github.com/LeloJNM/assistant-robot/pull/4), aguardando merge do usuário. PARTE 3: PR #3 (mergeado). PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
-| **Próximo passo** | Check-in da PARTE 4 com o usuário (gravar as ~20 falas, rodar no PC e no Kaggle); depois PARTE 5 (T16) |
+| **Próximo passo** | PARTE 5 (T16) |
 | **Bloqueios do usuário** | Nenhum. Ver "Já disponível no PC" logo abaixo. |
 
 ### Já disponível no PC (levantado em 2026-12-10)
@@ -411,6 +411,25 @@ testes novos: gravação dos WAVs, núcleo e CLI do bench, relatório e as falha
   - rodar o bench no PC (A0/A1/A2) e no Kaggle (depois do merge, porque o notebook clona a
     `main`);
   - juntar os resultados com o `bench_report`.
+
+**Rodada real (2026-12-11).** O usuário gravou 11 falas. O Kaggle rodou A0, A1, A2 e K1, e o PC
+rodou só o A0. A pedido do usuário, o A1 e o A2 não rodaram no PC (RTX 2070 de 8 GB). Os
+resultados estão em `resultados/2026-12-11-benchmark-2.7/` (PR #6). O Nano teve WER 0 e o 2B,
+0,043. O 1º áudio do A0 saiu em 0,59 s no Kaggle e 4,29 s no PC, com a VRAM do PC no limite.
+- **K2 removido** (`qwen3.5:27b`): não cabe numa T4 e o 1º token levou 123 s. O usuário o
+  considerou grande demais para o robô.
+- **Correções do `setup.sh` vistas no Kaggle:**
+  - o `torchaudio` vinha do PyPI com CUDA 13 e derrubava o STT;
+  - os serviços subiam com o redirecionamento só no último comando de `a && b &`, e o subshell
+    segurava o stdout, travando o `sh()` do notebook;
+  - o setup não podia rodar duas vezes na mesma sessão;
+  - a espera de 30 min continuava mesmo com o STT morto.
+
+**Bench futuro (pendente, sem data).**
+- Procurar LLMs que caibam inteiros em 16 GB de VRAM (uma T4) e testá-los no Kaggle no lugar do
+  antigo K2.
+- Investigar por que o A0 é de 5 a 7× mais lento no PC: a VRAM está no limite, e há ~2,5 s entre
+  o 1º token e o 1º áudio (Kokoro?).
 
 ---
 
