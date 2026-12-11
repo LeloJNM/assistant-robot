@@ -35,7 +35,7 @@ trocando só `base_url` e o nome do modelo. Isso substitui o "STT/TTS in-process
 |---|---|
 | **Parte atual** | PARTE 5 **concluída** (mDNS), aguardando merge do usuário. PARTES 1–4 mergeadas (até o PR #7). Próxima: PARTE 6 (verificação final, com a placa). Bench futuro com LLMs de até 16 GB: ver o fim da PARTE 4 |
 | **Última task concluída** | T16 (mDNS) |
-| **Branch / PR** | PARTE 5: branch `feat/2.7-parte-5`, PR (link no fim da PARTE 5), aguardando merge do usuário. PARTE 4: PR #4 (mergeado). PARTE 3: PR #3 (mergeado). PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
+| **Branch / PR** | PARTE 5: branch `feat/2.7-parte-5`, PR #8 (https://github.com/LeloJNM/assistant-robot/pull/8), aguardando merge do usuário. PARTE 4: PR #4 (mergeado). PARTE 3: PR #3 (mergeado). PARTE 2: PR #2 (mergeado). PARTE 1: PR #1 (mergeado na `main`). **Cada parte seguinte tem uma branch e um PR próprios** (ver Restrições globais). |
 | **Último commit** | ver `git log --oneline -6` (commits `feat/refactor(2.7)`) |
 | **Próximo passo** | PARTE 6 (verificação final, com a placa) |
 | **Bloqueios do usuário** | Nenhum. Ver "Já disponível no PC" logo abaixo. |
