@@ -1,23 +1,48 @@
-# assistant-robot
+![Robô tutor branco com olhos de LED azul, a placa ESP32-S3 com o anel de luz verde e o robô ao lado de uma mão](docs/images/robo.png)
 
-Robô tutor de estudos: firmware ESP32-S3 (`robot_voice_assistant_v5/`) + servidor de voz e
-plano de controle (`server/`, FastAPI). Detalhes de arquitetura e decisões em `prd.md`;
-histórico completo de implementação (com bugs encontrados, decisões tomadas com o usuário e
-comandos de verificação) em `IMPLEMENTATION_CHECKLIST.md`.
+# Robô tutor de voz
 
-**Estado atual (2026-07-20): Fase 0 (fundação), Fase 1 (plano de controle) e boa parte da
-Fase 2 completas.** Servidor, firmware, provisionamento Wi-Fi via SoftAP, rollback de config,
-auth de admin, PWA de configuração, `DeviceStore` em SQLite, monitor de bateria e o ciclo
-ponta-a-ponta com hardware real foram validados. O **modo de voz realtime** da OpenAI
-(áudio↔áudio, half-duplex) já está implementado e é selecionável **por device** no app, ao lado
-do modo discreto (STT→LLM→TTS). Em backlog: RAG real, app nativo, multi-tenant, full-duplex/
-barge-in — ver seção final do checklist.
+Um robô que conversa com estudantes. O aluno fala, a IA entende e o robô responde em voz alta. Desenvolvi o sistema inteiro no laboratório TRIL (UFPB), em parceria com uma empresa: o pipeline de voz com IA, o backend, o app de administração e o firmware.
+
+**[Ver vídeos do robô](https://lelojnm.github.io/projetos/voice-tutor/)** · **[Project page in English](https://lelojnm.github.io/en/projects/voice-tutor/)**
+
+## Destaques
+
+- **Três motores de voz, escolhidos por robô:** OpenAI em três etapas (STT → LLM → TTS), OpenAI Realtime e um modo 100% local, sem nenhuma API na nuvem.
+- **Resposta em streaming:** o robô começa a falar antes de a resposta completa ficar pronta.
+- **Modo local em uma GPU de 8 GB:** Cohere Transcribe, Qwen 3.5 4B, Kokoro e Llama Guard 3 em uma RTX 2070. O [benchmark](resultados/2026-12-11-benchmark-2.7/README.md) compara modelos, tempos e uso de memória.
+- **Configuração sem regravar a placa:** Wi-Fi pelo celular (captive portal) e voz, persona e volume pelo app.
+- **Testes automatizados** no servidor (pytest) e testes com o hardware real. Feito com Claude Code.
+
+| Parte | Tecnologias |
+|---|---|
+| IA | OpenAI API, Ollama, Qwen 3.5, Cohere Transcribe, Kokoro, Llama Guard 3 |
+| Backend | Python, FastAPI, WebSocket, SQLite, JWT |
+| App de administração | PWA |
+| Firmware | C++, ESP32-S3, áudio I2S |
+
+```
+┌─────────────┐   áudio (WebSocket)   ┌──────────────┐        ┌─────────────────┐
+│  ESP32-S3   │ ────────────────────→ │   FastAPI    │ ─────→ │ STT → LLM → TTS │
+│ (firmware)  │ ←──────────────────── │  (servidor)  │ ←───── │ nuvem ou local  │
+└─────────────┘   resposta em voz     └──────┬───────┘        └─────────────────┘
+                                             │ configuração
+                                      ┌──────┴───────┐
+                                      │ PWA de admin │
+                                      └──────────────┘
+```
+
+---
+
+# Documentação técnica
+
+Arquitetura e decisões em [`prd.md`](prd.md). Histórico de implementação, com bugs encontrados e comandos de verificação, em [`IMPLEMENTATION_CHECKLIST.md`](IMPLEMENTATION_CHECKLIST.md).
 
 ## Visão geral da arquitetura
 
 - **`server/`** (FastAPI + Python 3.14) — autentica devices e admin, roda o turno de voz por
-  trás do seam `VoiceEngine` (dois motores: **discreto** STT→LLM→TTS e **realtime** áudio↔áudio,
-  escolhidos por device), guarda a config de cada device (`DeviceStore` em SQLite,
+  trás do seam `VoiceEngine` (três motores: **discreto** STT→LLM→TTS, **realtime** áudio↔áudio
+  e **local** com modelos self-hosted, escolhidos por device), guarda a config de cada device (`DeviceStore` em SQLite,
   `server/data/devices.db`), serve a PWA de administração em `/app` e fala com o firmware por
   WebSocket (`/esp32/voice`).
 - **`robot_voice_assistant_v5/`** (firmware Arduino/ESP32-S3) — grava áudio do mic, manda pro
@@ -64,7 +89,7 @@ Opcionais úteis (defaults de fábrica; o app sobrescreve por device):
 
 | Variável | Default | Para quê |
 |---|---|---|
-| `VOICE_ENGINE` | `discrete` | motor de voz de fábrica para device novo: `discrete` ou `realtime` |
+| `VOICE_ENGINE` | `discrete` | motor de voz de fábrica para device novo: `discrete`, `realtime` ou `local` |
 | `REALTIME_MODEL` | `gpt-realtime-2.1-mini` | modelo do modo realtime (`gpt-realtime-2.1-mini` ou `gpt-realtime-2.1`) |
 
 Todas as variáveis espelham `server/app/config.py:Settings` — ver `server/.env.example` para a
@@ -163,9 +188,9 @@ O seletor **Modo de voz** escolhe entre `Discreto` e `Realtime`; ao escolher `Re
 aparece um segundo seletor **Modelo realtime** (`Mini` ou `Completo`). O `Salvar` envia só o
 campo que mudou (diff), e valores fora da allowlist são rejeitados pelo servidor com `422`.
 
-### Modos de voz (discreto vs realtime)
+### Modos de voz (discreto, realtime e local)
 
-O turno de voz roda por trás do seam `VoiceEngine`, com dois motores intercambiáveis
+O turno de voz roda por trás do seam `VoiceEngine`, com três motores intercambiáveis
 **por device** (o firmware é oblívio a qual rodou — continua mandando 1 WAV por turno e
 recebendo PCM+eventos de volta):
 
@@ -173,6 +198,8 @@ recebendo PCM+eventos de volta):
 - **`realtime`** — um único modelo áudio↔áudio da OpenAI (menor latência, fala mais natural),
   half-duplex (escuta → depois fala; sem barge-in). Lê `realtime_model` da config do device
   (`gpt-realtime-2.1-mini` ou `gpt-realtime-2.1`). Requer `OPENAI_API_KEY` válida.
+- **`local`** — o mesmo pipeline do `discrete`, com todos os modelos rodando no PC. Preparação
+  em [`docs/local-models-setup.md`](docs/local-models-setup.md).
 
 Escolha o motor pelo app (seção 2) ou defina o default de fábrica via `VOICE_ENGINE`/
 `REALTIME_MODEL` no `.env`.
