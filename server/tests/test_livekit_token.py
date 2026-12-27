@@ -32,7 +32,7 @@ def test_token_vale_so_para_uma_sala_nova(cliente):
         "roomJoin": True, "room": a["room_name"], "canPublish": True, "canSubscribe": True,
         "canPublishData": False, "canPublishSources": ["microphone"],
     }
-    assert dados["exp"] - dados["nbf"] <= 700
+    assert 3600 < dados["exp"] - dados["nbf"] <= 3 * 3600  # uma aula, com reconexões
     assert a["room_name"] != b["room_name"]
 
 

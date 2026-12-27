@@ -17,7 +17,7 @@ from .router import require_device
 
 router = APIRouter()
 
-_VALIDADE = 600  # s para entrar; depois de entrar, o próprio LiveKit renova
+_VALIDADE = 2 * 3600  # s. A placa reusa o mesmo token ao reconectar: cobre uma aula inteira
 
 
 def criar_token(device_id: str, sala: str) -> str:
