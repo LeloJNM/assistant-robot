@@ -13,7 +13,7 @@ outro modelo produziria um número errado com cara de certo.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Set
 
 from livekit.agents.metrics.usage import LLMModelUsage, ModelUsage, STTModelUsage, TTSModelUsage
 
@@ -100,14 +100,21 @@ def _voz(uso: TTSModelUsage, avisos: list[str]) -> float | None:
     return uso.audio_duration / 60 * p["por_minuto"]
 
 
-def calcular(usos: Iterable[ModelUsage], segundos: float, opcao: str = "") -> dict:
-    """Custo de uma sessão de `segundos`, item a item, no total e por minuto."""
+def calcular(
+    usos: Iterable[ModelUsage], segundos: float, opcao: str = "", locais: Set[str] = frozenset()
+) -> dict:
+    """Custo de uma sessão de `segundos`, item a item, no total e por minuto.
+
+    `locais`: modelos que rodam no PC, sem custo por uso (a energia não entra na conta).
+    """
     itens: dict[str, float | None] = {}
     avisos: list[str] = []
     if opcao == "fish":
         itens["fish live-3"] = math.ceil(segundos) / 3600 * FISH_POR_HORA
     for uso in usos:
-        if isinstance(uso, LLMModelUsage):
+        if getattr(uso, "model", None) in locais:
+            valor = 0.0
+        elif isinstance(uso, LLMModelUsage):
             if uso.model in TEXTO:
                 valor = _texto(uso)
             elif uso.model in MULTIMODAL:

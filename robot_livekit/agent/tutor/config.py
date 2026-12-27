@@ -1,7 +1,7 @@
 """Opções de voz, persona e modelos do agente LiveKit (item 2.8).
 
 Trocar a opção de voz é trocar uma palavra na linha de comando (`base`, `fish`,
-`gemini`, `qwen-flash`); o resto do agente não muda.
+`gemini`, `qwen-flash`, `local`); o resto do agente não muda.
 """
 from __future__ import annotations
 
@@ -35,6 +35,7 @@ CHAVES = {
     "fish": ["OPENAI_API_KEY", "FISH_API_KEY"],
     "gemini": ["GOOGLE_API_KEY"],
     "qwen-flash": ["OPENAI_API_KEY", "DASHSCOPE_API_KEY", "DASHSCOPE_WORKSPACE_ID"],
+    "local": [],
 }
 
 

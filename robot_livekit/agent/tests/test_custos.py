@@ -71,3 +71,9 @@ def test_tokens_sem_modalidade_sao_cobrados_pelo_preco_mais_caro():
     r = calcular([uso], segundos=60)
     assert r["usd"] == pytest.approx(12)
     assert any("modalidade" in a for a in r["avisos"])
+
+
+def test_modelo_que_roda_no_pc_nao_tem_custo():
+    uso = LLMModelUsage(provider="x", model="gemma4:e4b", input_tokens=1000, output_tokens=1000)
+    r = calcular([uso], 60, "local", {"gemma4:e4b"})
+    assert (r["usd"], r["avisos"]) == (0.0, [])

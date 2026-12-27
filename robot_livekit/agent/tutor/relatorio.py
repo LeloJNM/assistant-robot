@@ -7,6 +7,7 @@ from pathlib import Path
 from statistics import median
 
 from .audio import gravar_wav
+from . import servicos
 from .avaliacao import Avaliacao, resumir
 from .config import SAIDAS
 from .custos import calcular
@@ -20,7 +21,9 @@ def guardar(opcao: str, tipo: str, bruto: dict, pasta: Path = SAIDAS) -> Path:
         "tipo": tipo,
         "quando": time.strftime("%Y-%m-%d %H:%M"),
         "consumo": [u.model_dump(exclude_defaults=True) for u in bruto["usos"]],
-        "custo": calcular(bruto["usos"], bruto["segundos"], opcao),
+        "custo": calcular(
+            bruto["usos"], bruto["segundos"], opcao, servicos.modelos_locais(opcao)
+        ),
     }
     destino = pasta / f"{opcao}-{tipo}-{time.strftime('%Y%m%d-%H%M%S')}.json"
     destino.parent.mkdir(parents=True, exist_ok=True)
