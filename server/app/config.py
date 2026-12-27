@@ -134,6 +134,14 @@ class Settings(BaseSettings):
     mdns_enabled: bool = False
     mdns_advertise_ip: str = ""
 
+    # Robô com LiveKit (item 2.8). Vazios desligam a rota do token e o envio do
+    # resumo da turma. livekit_url é o endereço que a PLACA alcança (o IP do PC na
+    # rede local, não 127.0.0.1). agent_secret é o PAINEL_SEGREDO do agente.
+    livekit_url: str = ""
+    livekit_api_key: str = ""
+    livekit_api_secret: str = ""
+    agent_secret: str = ""
+
     # Estáticos — diretório servido em /app (PWA de config do 1.6). Default
     # ABSOLUTO baseado no pacote (não no cwd): o StaticFiles checa a existência
     # do diretório na construção, e `uvicorn server.app.main:app` roda com

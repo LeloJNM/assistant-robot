@@ -18,8 +18,21 @@ from .models import VOICE_ENGINES
 from .moderation.policy import OpenAIModerationPolicy
 from .pipeline.engine import get_engine
 from .pipeline.local_health import local_engine_in_use, local_startup
+from .livekit import router as livekit_router
+from .resumos.rotas import router as resumos_router
+from .resumos.store import ResumoStore
 from .router import router
 from .ws.voice import voice_endpoint
+
+
+async def _apagar_resumos_antigos(resumos: ResumoStore) -> None:
+    """Uma vez por dia, no boot e depois: o resumo da turma some em 90 dias."""
+    while True:
+        try:
+            await resumos.apagar_antigos()
+        except Exception as e:  # noqa: BLE001: tenta de novo amanhã
+            print(f"[RESUMO] limpeza dos antigos falhou: {e!r}")
+        await asyncio.sleep(24 * 3600)
 
 
 @asynccontextmanager
@@ -31,6 +44,8 @@ async def lifespan(app: FastAPI):
     # só falha de verdade quando uma chamada à API for feita.
     app.state.client = AsyncOpenAI(api_key=settings.openai_api_key or "sk-not-set-see-env-example")
     app.state.store = SqliteDeviceStore(settings.device_store_path)
+    app.state.resumos = ResumoStore(settings.device_store_path)
+    limpeza = asyncio.create_task(_apagar_resumos_antigos(app.state.resumos))
     # Telemetria é efêmera de propósito: não tem close(), não sobrevive a
     # restart e não toca o SQLite (ver devices/telemetry.py).
     app.state.telemetry = TelemetryStore()
@@ -79,11 +94,17 @@ async def lifespan(app: FastAPI):
                 with contextlib.suppress(Exception):
                     await close_all()
         await app.state.client.close()
+        limpeza.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await limpeza
+        await app.state.resumos.close()
         await app.state.store.close()
 
 
 app = FastAPI(title="Robot Tutor — Servidor", version="0.1.0", lifespan=lifespan)
 app.include_router(router)
+app.include_router(resumos_router)
+app.include_router(livekit_router)
 app.add_api_websocket_route("/esp32/voice", voice_endpoint)
 
 
