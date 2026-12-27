@@ -66,3 +66,5 @@
 - **27/12/2026, mudança de ordem:** a etapa 2 ficou pausada e as etapas 3, 5 e 4 seguem sem escolher modelo. A opção `local` (tudo no PC) entrou no agente.
 - **27/12/2026, etapa 3:** dicas, prova oral, moderação, olhos, resumo sem dados pessoais, opção `local` e modo de texto prontos em `robot_livekit/agent`, testados só com simulação.
 - **27/12/2026, etapa 5:** resumos no SQLite, tela "Resumo da turma" (aberta no navegador com dados de exemplo) e token da sala do LiveKit prontos em `server/`. O PR #10 ainda não tinha merge.
+- **27/12/2026, etapa 4:** firmware em `robot_livekit/firmware` compila na imagem oficial do ESP-IDF 5.5.7. Falta tudo o que depende da placa: roteiro no README de lá.
+- **27/12/2026, conferência:** conversa completa em uma sala do LiveKit local, com robô e modelos simulados: token do servidor, olhos, voz, fim por silêncio e pergunta no banco.
