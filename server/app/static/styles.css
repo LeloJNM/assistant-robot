@@ -141,6 +141,9 @@ body {
 .btn-primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
 .btn-ghost { border-color: var(--line); background: var(--surface); }
 .btn-ghost:hover { background: var(--surface-2); }
+.btn-danger { color: var(--danger); border-color: var(--danger); background: var(--surface); }
+.btn-danger:hover { background: var(--danger-soft); }
+.btn-danger:disabled { opacity: .5; cursor: default; }
 .btn-block { width: 100%; padding: 12px; font-size: 1rem; }
 .btn-sm { padding: 6px 12px; font-size: .9rem; }
 .btn-icon { padding: 9px; width: 40px; display: inline-grid; place-items: center; }
@@ -284,6 +287,22 @@ select.input {
 .editor-status { color: var(--muted); font-size: .9rem; }
 .editor-status.ok { color: var(--signal); }
 .editor-status.err { color: var(--danger); }
+
+/* ── Resumo da turma ── */
+.resumo-bloco { margin: 28px 0; }
+.resumo-lista { list-style: none; margin: 12px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.resumo-lista li {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 16px;
+  padding: 12px 0; border-bottom: 1px solid var(--line);
+}
+.resumo-texto { min-width: 0; overflow-wrap: anywhere; }
+.resumo-vezes { flex: none; color: var(--muted); font-size: .88rem; }
+.dialog {
+  width: min(420px, calc(100% - 28px)); padding: 24px;
+  color: var(--ink); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-lift);
+}
+.dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
 
 /* ── Toast ── */
 .toast {

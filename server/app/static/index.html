@@ -78,6 +78,7 @@
       <p class="eyebrow">Configuração do robô</p>
       <h2 id="editor-id" class="editor-id mono"></h2>
       <p id="editor-conn" class="editor-conn" aria-live="polite"></p>
+      <p><button id="open-resumo" class="btn btn-ghost" type="button">Resumo da turma</button></p>
 
       <form id="config-form" class="config-form" novalidate>
         <!-- Volume: medidor-assinatura + range acessível -->
@@ -148,6 +149,48 @@
         </div>
       </form>
     </main>
+  </section>
+
+  <!-- ───────────────────────── RESUMO DA TURMA ───────────────────────── -->
+  <section id="view-resumo" class="view" hidden>
+    <header class="topbar">
+      <button id="resumo-back" class="btn btn-ghost" type="button">&larr; Configuração</button>
+      <div class="topbar-actions">
+        <button id="theme-toggle-3" class="btn btn-ghost btn-icon" type="button"
+                title="Alternar tema" aria-label="Alternar tema claro/escuro">
+          <span class="theme-icon"></span>
+        </button>
+      </div>
+    </header>
+
+    <main class="wrap wrap-narrow">
+      <p class="eyebrow">Resumo da turma</p>
+      <h2 id="resumo-id" class="editor-id mono"></h2>
+
+      <div class="field">
+        <label class="field-label" for="resumo-dias">Período</label>
+        <select id="resumo-dias" class="input">
+          <option value="7">Últimos 7 dias</option>
+          <option value="30">Últimos 30 dias</option>
+        </select>
+        <p class="field-hint">As perguntas chegam reescritas, sem dados pessoais, e somem depois de 90 dias.</p>
+      </div>
+
+      <div id="resumo-corpo" aria-live="polite" aria-busy="true"></div>
+
+      <div class="form-actions">
+        <button id="resumo-apagar" class="btn btn-danger" type="button">Apagar tudo</button>
+      </div>
+    </main>
+
+    <dialog id="apagar-dialog" class="dialog" aria-labelledby="apagar-titulo">
+      <h3 id="apagar-titulo" class="section-title">Apagar tudo?</h3>
+      <p>Todas as perguntas guardadas de <span id="apagar-id" class="mono"></span> serão apagadas. Não dá para desfazer.</p>
+      <div class="form-actions">
+        <button id="apagar-cancelar" class="btn btn-ghost" type="button">Cancelar</button>
+        <button id="apagar-confirmar" class="btn btn-danger" type="button">Apagar tudo</button>
+      </div>
+    </dialog>
   </section>
 
   <script src="app.js"></script>

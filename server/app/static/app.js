@@ -41,6 +41,7 @@ const CARD_SEGMENTS = 12;
 // ── Estado ──────────────────────────────────────────────────────────────────
 let loadedConfig = null;   // snapshot do DeviceConfig carregado (base do diff)
 let currentDeviceId = null;
+let currentOnline = false; // conexão vista ao abrir o editor, para voltar do resumo
 let voiceListEngine = null; // engine cujo catálogo de vozes está no select agora
 
 // ── Atalhos DOM ──────────────────────────────────────────────────────────────
@@ -121,12 +122,14 @@ const api = {
   listDevices: () => api.request("/devices"),
   getConfig: (id) => api.request(`/devices/${encodeURIComponent(id)}/config`),
   putConfig: (id, partial) => api.request(`/devices/${encodeURIComponent(id)}/config`, { method: "PUT", body: partial }),
+  getResumo: (id, dias) => api.request(`/devices/${encodeURIComponent(id)}/resumo?dias=${dias}`),
+  deleteResumos: (id) => api.request(`/devices/${encodeURIComponent(id)}/resumos`, { method: "DELETE" }),
 };
 
 // ── Controle de telas ────────────────────────────────────────────────────────
 function showView(name) {
   if (name !== "list") stopListTimer();  // não vaza requisições fora da lista
-  for (const v of ["login", "list", "editor"]) $("view-" + v).hidden = v !== name;
+  for (const v of ["login", "list", "editor", "resumo"]) $("view-" + v).hidden = v !== name;
 }
 
 // ── Medidores ────────────────────────────────────────────────────────────────
@@ -427,6 +430,7 @@ function updatePersonaCount() {
 async function openEditor(id, online = false) {
   currentDeviceId = id;
   showView("editor");
+  currentOnline = online;
   $("editor-id").textContent = id;
   // Selo de conexão no cabeçalho — snapshot de quando a lista foi carregada (o
   // auto-refresh de 5 s só roda na lista; no editor o Salvar já revela o estado
@@ -567,6 +571,112 @@ async function onSave(e) {
   }
 }
 
+// ── RESUMO DA TURMA ──────────────────────────────────────────────────────────
+function vezes(n) {
+  return n === 1 ? "1 vez" : `${n} vezes`;
+}
+
+function resumoBloco(titulo, itens, vazio) {
+  const bloco = document.createElement("section");
+  bloco.className = "resumo-bloco";
+  const h = document.createElement("h3");
+  h.className = "section-title";
+  h.textContent = titulo;
+  bloco.append(h);
+  if (itens.length === 0) {
+    const p = document.createElement("p");
+    p.className = "field-hint";
+    p.textContent = vazio;
+    bloco.append(p);
+    return bloco;
+  }
+  const lista = document.createElement("ol");
+  lista.className = "resumo-lista";
+  for (const { texto, detalhe, n } of itens) {
+    const li = document.createElement("li");
+    const esquerda = document.createElement("div");
+    esquerda.className = "resumo-texto";
+    esquerda.textContent = texto;
+    if (detalhe) {
+      const d = document.createElement("p");
+      d.className = "field-hint";
+      d.textContent = detalhe;
+      esquerda.append(d);
+    }
+    const conta = document.createElement("span");
+    conta.className = "resumo-vezes mono";
+    conta.textContent = vezes(n);
+    li.append(esquerda, conta);
+    lista.append(li);
+  }
+  bloco.append(lista);
+  return bloco;
+}
+
+function resumoMensagem(texto) {
+  const msg = document.createElement("p");
+  msg.className = "list-msg";
+  msg.textContent = texto;
+  $("resumo-corpo").replaceChildren(msg);
+}
+
+function renderResumo(r) {
+  $("resumo-apagar").disabled = false; // pode haver perguntas fora do período escolhido
+  if (r.total === 0) {
+    resumoMensagem("Nenhuma pergunta neste período.");
+    return;
+  }
+  const temas = (lista) => lista.map((t) => ({ texto: t.tema, n: t.vezes }));
+  $("resumo-corpo").replaceChildren(
+    resumoBloco("Perguntas mais feitas", r.perguntas.map((p) => ({
+      texto: p.pergunta,
+      detalhe: p.tema + (p.travou ? ` · travou ${vezes(p.travou)}` : ""),
+      n: p.vezes,
+    }))),
+    resumoBloco("Temas", temas(r.temas)),
+    resumoBloco("Onde travaram", temas(r.travaram), "Ninguém travou neste período."),
+  );
+}
+
+let resumoPedido = 0; // só a resposta do último pedido vai para a tela
+async function loadResumo() {
+  const pedido = ++resumoPedido;
+  const corpo = $("resumo-corpo");
+  $("resumo-apagar").disabled = true;
+  skeletons(corpo);
+  try {
+    const r = await api.getResumo(currentDeviceId, $("resumo-dias").value);
+    if (pedido === resumoPedido) renderResumo(r);
+  } catch (ex) {
+    if (ex.status === 401 || pedido !== resumoPedido) return;
+    resumoMensagem(ex.message || "Não foi possível carregar o resumo.");
+  } finally {
+    if (pedido === resumoPedido) corpo.setAttribute("aria-busy", "false");
+  }
+}
+
+function openResumo() {
+  showView("resumo");
+  $("resumo-id").textContent = currentDeviceId;
+  $("resumo-dias").value = "7";
+  loadResumo();
+}
+
+async function onApagarTudo() {
+  const btn = $("apagar-confirmar");
+  btn.disabled = true; btn.textContent = "Apagando…";
+  try {
+    await api.deleteResumos(currentDeviceId);
+    toast("Tudo apagado.");
+    loadResumo();
+  } catch (ex) {
+    if (ex.status !== 401) toast(ex.message || "Não foi possível apagar.", true);
+  } finally {
+    btn.disabled = false; btn.textContent = "Apagar tudo";
+    $("apagar-dialog").close();
+  }
+}
+
 // ── Wiring ───────────────────────────────────────────────────────────────────
 function wire() {
   $("login-form").addEventListener("submit", onLogin);
@@ -575,6 +685,16 @@ function wire() {
   $("editor-back").addEventListener("click", openList);
   $("theme-toggle").addEventListener("click", toggleTheme);
   $("theme-toggle-2").addEventListener("click", toggleTheme);
+  $("theme-toggle-3").addEventListener("click", toggleTheme);
+  $("open-resumo").addEventListener("click", openResumo);
+  $("resumo-back").addEventListener("click", () => openEditor(currentDeviceId, currentOnline));
+  $("resumo-dias").addEventListener("change", loadResumo);
+  $("resumo-apagar").addEventListener("click", () => {
+    $("apagar-id").textContent = currentDeviceId;
+    $("apagar-dialog").showModal();
+  });
+  $("apagar-cancelar").addEventListener("click", () => $("apagar-dialog").close());
+  $("apagar-confirmar").addEventListener("click", onApagarTudo);
   $("volume").addEventListener("input", onVolumeInput);
   $("voice-select").addEventListener("change", () => {
     const custom = $("voice-custom");
