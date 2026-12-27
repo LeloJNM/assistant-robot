@@ -1,0 +1,4 @@
+# nvs no mesmo lugar e tamanho do v5: a configuração dele sobrevive à troca de firmware.
+# Name,   Type, SubType, Offset,  Size
+nvs,      data, nvs,     0x9000,  0x5000
+factory,  app,  factory, 0x10000, 4M

@@ -1,0 +1,11 @@
+# Copie para sdkconfig.local (fora do git), preencha e compile de novo.
+CONFIG_LK_EXAMPLE_WIFI_SSID="nome da rede de 2,4 GHz"
+CONFIG_LK_EXAMPLE_WIFI_PASSWORD="senha"
+
+# IP do PC na rede local, não 127.0.0.1
+CONFIG_ROBO_SERVIDOR="http://192.168.0.10:8000"
+# O mesmo BOOT_DEVICE_SECRET do secrets.h do v5: a placa mantém o cadastro que já tem
+CONFIG_ROBO_SEGREDO=""
+
+# Fecha o microfone enquanto o robô fala. Ligue se ele responder a si mesmo.
+#CONFIG_ROBO_FECHAR_MICROFONE=y

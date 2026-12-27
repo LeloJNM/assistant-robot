@@ -1,0 +1,42 @@
+menu "Robô"
+    config ROBO_SERVIDOR
+        string "Endereço do servidor (server/)"
+        default "http://192.168.0.10:8000"
+    config ROBO_SEGREDO
+        string "Segredo de pareamento da placa"
+        default ""
+    config ROBO_VOLUME
+        int "Volume enquanto o servidor não responde (0 a 100)"
+        range 0 100
+        default 70
+    config ROBO_FECHAR_MICROFONE
+        bool "Fechar o microfone enquanto o robô fala"
+        default n
+        help
+            Para quando o cancelamento de eco não bastar. Com ela ligada, não dá para
+            interromper o robô falando: use o botão.
+    config ROBO_SOBRA_MS
+        int "Tempo de microfone fechado depois da fala (ms)"
+        depends on ROBO_FECHAR_MICROFONE
+        range 0 3000
+        default 500
+    config ROBO_SLOT_MIC
+        int "Posição do microfone no quadro TDM"
+        range 0 3
+        default 0
+    config ROBO_SLOT_REFERENCIA
+        int "Posição do retorno do alto-falante no quadro TDM"
+        range 0 3
+        default 1
+        help
+            O ES7210 manda MIC1, MIC3, MIC2, MIC4, e o alto-falante volta pelo MIC3.
+            Confira com o modo de diagnóstico antes de confiar.
+    config ROBO_GANHO_MIC
+        int "Ganho do microfone (dB)"
+        range 0 37
+        default 30
+    config ROBO_GANHO_REFERENCIA
+        int "Ganho do retorno do alto-falante (dB)"
+        range 0 37
+        default 24
+endmenu
