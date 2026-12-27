@@ -48,10 +48,25 @@ class Settings(BaseSettings):
     admin_password: str = ""
 
     # Modelos
-    stt_model: str = "gpt-4o-transcribe"
-    llm_model: str = "gpt-4o-mini"
+    stt_model: str = "gpt-transcribe"
+    llm_model: str = "gpt-6-luna"
+    # Esforço de raciocínio do LLM_MODEL. "none" evita o atraso do "medium", que é
+    # o padrão do gpt-6-luna. Não é enviado aos gpt-4*, que recusam o campo.
+    llm_reasoning_effort: str = "none"
+    # SAI DO AR em 06/01/2027. A OpenAI não tem substituto em /v1/audio/speech:
+    # antes dessa data, aponte TTS_BASE_URL para outro serviço de voz (abaixo).
     tts_model: str = "gpt-4o-mini-tts"
     moderation_model: str = "omni-moderation-latest"
+
+    # Voz de outro fornecedor com API "estilo OpenAI" (ex.: Fish Audio, ou o
+    # Kokoro em localhost). Vazio = OpenAI. Com endereço, TTS_VOICE vale para
+    # todos os devices: as vozes do app ("marin"...) só existem na OpenAI.
+    tts_base_url: str = ""
+    tts_api_key: str = ""
+    tts_voice: str = ""
+    # Campos extras do pedido (JSON no .env). A Fish precisa de
+    # {"sample_rate":24000}: sem isso devolve PCM a 44,1 kHz.
+    tts_extra_body: dict = {}
 
     # Motor de voz (seam VoiceEngine, checklist 2.6): "discrete" usa o pipeline
     # STT→LLM→TTS de hoje. Único valor implementado — "realtime" (modo áudio↔áudio

@@ -5,8 +5,8 @@ turno de voz em ordem de grandeza. Onde a API devolve `usage`, usamos os tokens
 reais; onde não devolve, caímos numa aproximação — e o resumo diz qual dos dois
 foi usado, para o número nunca ter cara de exato quando não é.
 
-Preços conferidos em developers.openai.com/api/docs/models/<modelo> em
-2026-07-18 (mesmo procedimento do checklist 0.3).
+Preços conferidos em developers.openai.com/api/docs/models/<modelo> e
+docs.fish.audio em 2026-12-27 (mesmo procedimento do checklist 0.3).
 """
 from __future__ import annotations
 
@@ -22,13 +22,17 @@ logger = logging.getLogger(__name__)
 # aproximação de conveniência publicada pela própria OpenAI — usamos ela só
 # quando a resposta não traz `usage`, e nesse caso o resumo marca "estimativa".
 PRICES_STT = {
+    # gpt-transcribe é faturado por duração de verdade, não por token.
+    "gpt-transcribe": {
+        "per_second": 0.0045 / 60.0,       # $0.0045/min (unidade real de cobrança)
+    },
     "gpt-4o-transcribe": {
-        "audio_input": 2.50 / 1_000_000,   # $2.50 / 1M tokens de áudio
+        "audio_input": 6.00 / 1_000_000,   # $6.00 / 1M tokens de áudio
         "text_output": 10.00 / 1_000_000,  # $10.00 / 1M tokens de texto
         "per_second": 0.006 / 60.0,        # aproximação publicada: $0.006/min
     },
     "gpt-4o-mini-transcribe": {
-        "audio_input": 1.25 / 1_000_000,   # $1.25 / 1M tokens de áudio
+        "audio_input": 3.00 / 1_000_000,   # $3.00 / 1M tokens de áudio
         "text_output": 5.00 / 1_000_000,   # $5.00 / 1M tokens de texto
         "per_second": 0.003 / 60.0,        # aproximação publicada: $0.003/min
     },
@@ -40,6 +44,10 @@ PRICES_STT = {
 
 # --- LLM ---------------------------------------------------------------------
 PRICES_LLM = {
+    "gpt-6-luna": {
+        "input": 0.10 / 1_000_000,   # $0.10 / 1M tokens
+        "output": 0.50 / 1_000_000,  # $0.50 / 1M tokens
+    },
     "gpt-4o-mini": {
         "input": 0.15 / 1_000_000,   # $0.15 / 1M tokens
         "output": 0.60 / 1_000_000,  # $0.60 / 1M tokens
@@ -57,6 +65,23 @@ PRICES_LLM = {
 # PCM gerado, usando a conversão de conveniência ~$0.015/min que a comunidade
 # deriva do preço por token. É ESTIMATIVA e o resumo diz isso.
 PRICES_TTS = {
+    # A Fish cobra por byte UTF-8 e aqui contamos caracteres: em português os
+    # acentos somam poucos por cento a mais, daí a marca de estimativa.
+    "fish-audio/s3-pro": {
+        "type": "characters",
+        "price_per_char": 15.00 / 1_000_000,  # $15.00 / 1M bytes
+        "estimated": True,
+    },
+    "fish-audio/s3-pro-free": {  # mesmo modelo, com limite de uso, para testes
+        "type": "characters",
+        "price_per_char": 0.0,
+        "estimated": False,
+    },
+    "kokoro": {  # self-hosted
+        "type": "characters",
+        "price_per_char": 0.0,
+        "estimated": False,
+    },
     "gpt-4o-mini-tts": {
         "type": "audio_duration",
         "price_per_second": 0.015 / 60.0,
@@ -92,8 +117,8 @@ PRICES_REALTIME = {
     },
 }
 
-_DEFAULT_STT = "gpt-4o-transcribe"
-_DEFAULT_LLM = "gpt-4o-mini"
+_DEFAULT_STT = "gpt-transcribe"
+_DEFAULT_LLM = "gpt-6-luna"
 _DEFAULT_TTS = "gpt-4o-mini-tts"
 _DEFAULT_REALTIME = "gpt-realtime-2.1-mini"
 
@@ -152,7 +177,7 @@ def calculate_pipeline_cost(
         stt_estimated = False
     else:
         stt_cost_usd = input_seconds * stt_prices["per_second"]
-        # whisper-1 cobra por duração de verdade — ali a duração não é estimativa.
+        # gpt-transcribe e whisper-1 cobram por duração: ali não é estimativa.
         stt_estimated = "audio_input" in stt_prices
 
     # --- LLM ---

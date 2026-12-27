@@ -76,6 +76,7 @@ async def _speak(
             providers.resolve_voice(voice),
             model=providers.tts_model,
             src_rate=providers.tts_rate,
+            extra_body=providers.tts_extra_body,
         ):
             if first_audio:
                 print(
