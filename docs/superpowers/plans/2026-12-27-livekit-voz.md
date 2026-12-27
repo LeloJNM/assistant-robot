@@ -63,3 +63,5 @@
   - `gpt-4o-mini` sai em 14/01/2027. O substituto é o `gpt-6-luna`, mais barato.
   - `gpt-4o-transcribe` sai em 26/02/2027. Os substitutos são `gpt-live-transcribe` e `gpt-transcribe`.
 - **Transcrição da base:** a página do `gpt-4o-transcribe` diz que ele não aceita sessão de transcrição ao vivo. Falta confirmar na API; o plano B é o `gpt-live-transcribe`.
+- **27/12/2026, mudança de ordem:** a etapa 2 ficou pausada e as etapas 3, 5 e 4 seguem sem escolher modelo. A opção `local` (tudo no PC) entrou no agente.
+- **27/12/2026, etapa 3:** dicas, prova oral, moderação, olhos, resumo sem dados pessoais, opção `local` e modo de texto prontos em `robot_livekit/agent`, testados só com simulação.
