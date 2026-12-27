@@ -46,6 +46,7 @@ if str(_REPO_ROOT) not in sys.path:
 from openai import AsyncOpenAI  # noqa: E402
 
 from server.app.config import settings  # noqa: E402
+from server.app.pipeline.providers import Providers  # noqa: E402
 from server.app.pipeline.transcode import resample_pcm16  # noqa: E402
 
 DEFAULT_PHRASE = "Oi! Você pode me explicar rapidinho o que é fotossíntese?"
@@ -73,11 +74,13 @@ async def _synthesize_input_wav(client: AsyncOpenAI, text: str, voice: str) -> b
     Pede PCM 24 kHz (mesmo formato usado em tts.py) e reamostra para
     16 kHz mono 16-bit -- o formato que o protocolo WS espera subir.
     """
-    async with client.audio.speech.with_streaming_response.create(
+    providers = Providers.openai(client)  # respeita TTS_BASE_URL
+    async with providers.tts_client.audio.speech.with_streaming_response.create(
         model=settings.tts_model,
-        voice=voice,
+        voice=providers.resolve_voice(voice),
         input=text,
         response_format="pcm",
+        extra_body=providers.tts_extra_body,
     ) as resp:
         chunks = [chunk async for chunk in resp.iter_bytes()]
     pcm24k = b"".join(chunks)

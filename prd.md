@@ -135,7 +135,8 @@ WAV 16k ─▶ STT ─▶ moderação ─▶ contexto/RAG ─▶ LLM (stream) �
 ```
 **Fatiamento por frase** (`sentences.py`): o TTS da 1ª frase começa a tocar enquanto a LLM ainda
 gera as próximas → menor time-to-first-audio. Modelos default (`server/app/config.py:29-32`):
-`gpt-4o-transcribe`, `gpt-4o-mini`, `gpt-4o-mini-tts`, `omni-moderation-latest` (conferir nomes/
+`gpt-transcribe`, `gpt-6-luna`, `gpt-4o-mini-tts` (sai do ar em 06/01/2027; ver `TTS_BASE_URL` em
+`server/.env.example`), `omni-moderation-latest` (conferir nomes/
 preços vigentes ao rodar).
 
 **Roadmap de latência** — reescrito em 2026-07-18 com medição em hardware real (9 turnos,

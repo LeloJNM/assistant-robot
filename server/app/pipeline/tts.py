@@ -50,6 +50,7 @@ async def stream_pcm16k(
     *,
     model: str | None = None,
     src_rate: int | None = None,
+    extra_body: dict | None = None,
 ) -> AsyncIterator[bytes]:
     """Sintetiza `text` e yield'a chunks de PCM16 16 kHz incrementalmente.
 
@@ -58,8 +59,10 @@ async def stream_pcm16k(
 
     `model`/`src_rate` (item 2.7): o engine local aponta o `client` para o
     Kokoro-FastAPI (ou outro TTS em localhost) e informa a taxa do PCM que ele
-    devolve. `None` = OpenAI (`settings.tts_model`, 24 kHz).
+    devolve. `None` = OpenAI (`settings.tts_model`, 24 kHz). `extra_body` leva
+    campos que só alguns fornecedores têm (ex.: `sample_rate` da Fish).
     """
+    extra = {"extra_body": extra_body} if extra_body else {}
     resampler = StreamingResampler(src_rate=src_rate)
     buf = bytearray()
 
@@ -68,6 +71,7 @@ async def stream_pcm16k(
         voice=voice,
         input=text,
         response_format="pcm",
+        **extra,
     ) as resp:
         async for chunk in resp.iter_bytes():
             buf.extend(chunk)
