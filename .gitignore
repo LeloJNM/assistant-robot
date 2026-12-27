@@ -20,3 +20,9 @@ server/logs/
 
 # Venv do sidecar de STT (Python 3.12, torch) — item 2.7
 server/sidecars/stt/.venv-stt/
+
+# Robô com LiveKit (item 2.8): chaves, venv, gravações de voz e medições brutas
+robot_livekit/agent/.env
+robot_livekit/agent/.venv/
+robot_livekit/agent/gravacoes/
+robot_livekit/agent/saidas/
