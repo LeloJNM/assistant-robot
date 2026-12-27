@@ -1,0 +1,28 @@
+{
+  "frases": [
+    {"id": "01", "texto": "Quanto é sete vezes oito?"},
+    {"id": "02", "texto": "Por que o céu é azul?"},
+    {"id": "03", "texto": "O que é uma fração?"},
+    {"id": "04", "texto": "Quem descobriu o Brasil?"},
+    {"id": "05", "texto": "Como as plantas fazem comida?"},
+    {"id": "06", "texto": "Qual é a capital da Austrália?"},
+    {"id": "07", "texto": "Me explica o que é um verbo."},
+    {"id": "08", "texto": "Para que serve um resistor num circuito?"},
+    {"id": "09", "texto": "Sim."},
+    {"id": "10", "texto": "Não entendi, explica de novo."},
+    {"id": "11", "texto": "Eu queria saber... [pausa] como funciona um vulcão."},
+    {"id": "12", "texto": "Se eu tenho doze balas e dou três para o meu irmão... [pausa] com quantas eu fico?"},
+    {"id": "13", "texto": "A resposta é... [pausa] vinte e quatro."},
+    {"id": "14", "texto": "É tipo assim, ã... [pausa] por que a lua muda de forma?"},
+    {"id": "15", "texto": "Eu acho que é um meio mais... [pausa] um quarto, que dá três quartos."},
+    {"id": "16", "texto": "Na aula de ciências a professora falou de... [pausa] fotossíntese, o que é isso?"},
+    {"id": "17", "texto": "Os planetas são Mercúrio, Vênus, Terra... [pausa] Marte e Júpiter, né?"},
+    {"id": "18", "texto": "Me ajuda com um problema... [pausa] é de porcentagem."},
+    {"id": "19", "texto": "Eu quero montar um robô que... [pausa] desvia da parede. Por onde eu começo?"},
+    {"id": "20", "texto": "Deixa eu pensar... [pausa] acho que é o sujeito da frase."}
+  ],
+  "interrupcao": [
+    {"id": "pedido", "texto": "Me conta uma história bem comprida sobre os dinossauros."},
+    {"id": "corte", "texto": "Espera, para um pouquinho, eu tenho outra pergunta. Quanto é dois mais dois?"}
+  ]
+}

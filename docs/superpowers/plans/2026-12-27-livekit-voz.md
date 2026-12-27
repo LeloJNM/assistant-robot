@@ -54,3 +54,12 @@
 ## Preciso de você
 - Chaves em `robot_livekit/agent/.env`, que eu não leio: OpenAI, Alibaba Cloud (região Singapura, com cota grátis por 90 dias), Fish Audio e Google (plano pago, porque no grátis o Google usa os dados para melhorar os produtos dele). Começo com a da OpenAI; as outras podem chegar depois.
 - Na etapa 4, dizer em qual PC a placa fica. Gravar esta versão substitui o v5; para voltar, é só regravar.
+
+## Andamento
+- **27/12/2026, etapa 1:** feita. Tudo instala no Python 3.15.
+- **27/12/2026, etapa 2:** medidor, gravador e conversa por microfone prontos, com a base, Fish, Gemini e Qwen Omni Flash montadas e o teste rápido do Qwen Realtime. Nada foi medido com os fornecedores: faltam as chaves.
+- **Achado que afeta a escolha:** a OpenAI vai desligar os modelos de hoje ([aviso oficial](https://developers.openai.com/api/docs/deprecations)).
+  - `gpt-4o-mini-tts`, `tts-1` e `tts-1-hd` saem em 06/01/2027. A OpenAI não indica outro modelo para `/v1/audio/speech`; ela sugere o `gpt-realtime-2.1-mini`, que usa outra API. A base e o Omni Flash perdem a voz.
+  - `gpt-4o-mini` sai em 14/01/2027. O substituto é o `gpt-6-luna`, mais barato.
+  - `gpt-4o-transcribe` sai em 26/02/2027. Os substitutos são `gpt-live-transcribe` e `gpt-transcribe`.
+- **Transcrição da base:** a página do `gpt-4o-transcribe` diz que ele não aceita sessão de transcrição ao vivo. Falta confirmar na API; o plano B é o `gpt-live-transcribe`.
